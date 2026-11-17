@@ -36,15 +36,19 @@ const FUNERARIO_SOLO_PREGUNTAS = true;
 
 type Tab = 'general' | 'preguntas' | 'conexion' | 'mapeador';
 
-/** Ramos con cuestionario y semáforo propios: 9 Funerario, 1 Vida, 5 AP, 7 Salud. */
-type RamoCuestionario = '9' | '1' | '5' | '7';
+/** Ramos con cuestionario y semáforo propios: 9 Funerario, 1 Vida, 5 AP, 7 Salud, 51 Combinado Familiar. */
+type RamoCuestionario = '9' | '1' | '5' | '7' | '51';
 
 const RAMO_NOMBRES: Record<RamoCuestionario, string> = {
   '9': 'Funerario',
   '1': 'Vida',
   '5': 'Accidentes personales',
   '7': 'Salud',
+  '51': 'Combinado Familiar',
 };
+
+/** Ramos que se configuran con el catálogo de planes del ramo (todos menos Funerario). */
+const RAMOS_POR_CATALOGO: readonly RamoCuestionario[] = ['1', '5', '7', '51'];
 
 interface ApiMapEntry {
   internalKey: string;
@@ -277,7 +281,7 @@ export function EmisionConfigPanel() {
         | undefined;
       const ramoSeed = ramoCatalog as Partial<Record<RamoCuestionario, HealthQuestionDraft[]>>;
       const nextRamo: Record<string, HealthQuestionDraft[]> = {};
-      for (const key of ['1', '5', '9', '7'] as const) {
+      for (const key of ['1', '5', '9', '7', '51'] as const) {
         const saved = storedRamo?.[key];
         const fallback = ramoSeed[key] ?? [];
         nextRamo[key] = enrichHealthQuestionScores(
@@ -310,6 +314,7 @@ export function EmisionConfigPanel() {
     '1': cleanQuestions(byRamo['1'] || [], '1'),
     '5': cleanQuestions(byRamo['5'] || [], '5'),
     '7': cleanQuestions(byRamo['7'] || [], '7'),
+    '51': cleanQuestions(byRamo['51'] || [], '51'),
     '9': cleanQuestions(scoringRamo === '9' ? healthQuestions : (byRamo['9'] || []), '9'),
   });
 
@@ -333,9 +338,9 @@ export function EmisionConfigPanel() {
           Array.isArray(next.options) && next.options.length > 0
             ? next.options
             : [
-                { value: 'si', label: 'Sí' },
-                { value: 'no', label: 'No' },
-              ];
+              { value: 'si', label: 'Sí' },
+              { value: 'no', label: 'No' },
+            ];
       } else {
         delete next.options;
       }
@@ -429,49 +434,49 @@ export function EmisionConfigPanel() {
     const ok = await saveConfig(
       soloPreguntas && cleanedQuestions && byCanalPayload
         ? {
-            healthQuestionsByCanal: byCanalPayload,
-            healthQuestionsByRamo: questionsByRamoPayload(),
-            healthScoringRules: scoringRules,
-            healthScoringRulesByRamo: rulesByRamo,
-            ...(Object.keys(byCanalPayload).includes('default')
-              ? { healthQuestions: byCanalPayload.default }
-              : {}),
-          }
+          healthQuestionsByCanal: byCanalPayload,
+          healthQuestionsByRamo: questionsByRamoPayload(),
+          healthScoringRules: scoringRules,
+          healthScoringRulesByRamo: rulesByRamo,
+          ...(Object.keys(byCanalPayload).includes('default')
+            ? { healthQuestions: byCanalPayload.default }
+            : {}),
+        }
         : {
-            apiMap,
-            permitirEstimado,
-            inspeccionObligatoria,
-            ...(producto === 'rcv'
-              ? {
-                  diligencia: {
-                    umbralMultiplicador: diligenciaUmbral,
-                    fuenteTc: 'bcv',
-                    pjSiempreDdc: true,
-                    planesMasivos: ALL_PLAN_CODES,
-                  },
-                }
-              : {}),
-            diasCarencia,
-            edadMaxima,
-            ...(cleanedQuestions && byCanalPayload
-              ? {
-                  healthQuestionsByCanal: byCanalPayload,
-                  healthQuestionsByRamo: questionsByRamoPayload(),
-                  healthScoringRules: scoringRules,
-                  healthScoringRulesByRamo: rulesByRamo,
-                  ...(Object.keys(byCanalPayload).includes('default')
-                    ? { healthQuestions: byCanalPayload.default }
-                    : {}),
-                }
-              : {}),
-            apiUrl,
-            apiFormat,
-            apiMethod,
-            apiAuth,
-            apiToken,
-            apiKeyHeader,
-            apiKeyValue,
-          },
+          apiMap,
+          permitirEstimado,
+          inspeccionObligatoria,
+          ...(producto === 'rcv'
+            ? {
+              diligencia: {
+                umbralMultiplicador: diligenciaUmbral,
+                fuenteTc: 'bcv',
+                pjSiempreDdc: true,
+                planesMasivos: ALL_PLAN_CODES,
+              },
+            }
+            : {}),
+          diasCarencia,
+          edadMaxima,
+          ...(cleanedQuestions && byCanalPayload
+            ? {
+              healthQuestionsByCanal: byCanalPayload,
+              healthQuestionsByRamo: questionsByRamoPayload(),
+              healthScoringRules: scoringRules,
+              healthScoringRulesByRamo: rulesByRamo,
+              ...(Object.keys(byCanalPayload).includes('default')
+                ? { healthQuestions: byCanalPayload.default }
+                : {}),
+            }
+            : {}),
+          apiUrl,
+          apiFormat,
+          apiMethod,
+          apiAuth,
+          apiToken,
+          apiKeyHeader,
+          apiKeyValue,
+        },
     );
     if (ok) {
       if (byCanalPayload && cleanedQuestions) {
@@ -547,13 +552,13 @@ export function EmisionConfigPanel() {
                 soloPreguntas
                   ? ([['preguntas', 'Preguntas salud', ClipboardList]] as const)
                   : ([
-                      ['general', 'Ajustes Generales', Layers],
-                      ...(producto === 'funerario'
-                        ? [['preguntas', 'Preguntas salud', ClipboardList] as const]
-                        : []),
-                      ['conexion', 'Conexión API', Globe],
-                      ['mapeador', 'Mapeador de Campos', ArrowLeftRight],
-                    ] as const)
+                    ['general', 'Ajustes Generales', Layers],
+                    ...(producto === 'funerario'
+                      ? [['preguntas', 'Preguntas salud', ClipboardList] as const]
+                      : []),
+                    ['conexion', 'Conexión API', Globe],
+                    ['mapeador', 'Mapeador de Campos', ArrowLeftRight],
+                  ] as const)
               );
               if (tabs.length <= 1) return null;
               return (
@@ -660,6 +665,7 @@ export function EmisionConfigPanel() {
                           ['1', 'Vida'],
                           ['5', 'Accidentes personales'],
                           ['7', 'Salud'],
+                          ['51', 'Combinado Familiar'],
                         ] as const).map(([key, label]) => {
                           const rows = byRamo[key] || [];
                           const padres = rows.filter((q) => !q.showIf?.field).length;
@@ -669,11 +675,10 @@ export function EmisionConfigPanel() {
                               key={key}
                               type="button"
                               onClick={() => setScoringRamo(key)}
-                              className={`px-3 py-1.5 rounded-full text-xs font-semibold ${
-                                active
+                              className={`px-3 py-1.5 rounded-full text-xs font-semibold ${active
                                   ? 'bg-indigo-700 text-white'
                                   : 'bg-indigo-50 text-indigo-800 hover:bg-indigo-100'
-                              }`}
+                                }`}
                               title={`${padres} preguntas que responde el cliente`}
                             >
                               {label}
@@ -690,94 +695,92 @@ export function EmisionConfigPanel() {
                       </p>
                     </div>
                     {scoringRamo === '9' && (
-                    <div className="space-y-2.5">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2">
-                        <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">
-                          Canal
-                        </p>
-                        <p className="text-[11px] text-slate-400">
-                          {canalLocked
-                            ? 'Este enlace trae un canal fijo; el cuestionario es solo de ese canal'
-                            : 'Cada canal tiene su lista. General se usa si el SSO no manda canal'}
-                        </p>
-                      </div>
-                      {canalLocked ? (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900 text-white text-xs font-semibold">
-                            {canalDisplayLabel(activeCanal)}
-                            <span className="text-slate-300 font-normal">
-                              {(healthByCanal[activeCanal] || healthQuestions).length} preg.
-                            </span>
-                          </span>
-                          {PANEL_CTX.cproductor && (
-                            <span className="text-[11px] text-slate-500">
-                              cproductor {PANEL_CTX.cproductor}
-                            </span>
-                          )}
+                      <div className="space-y-2.5">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2">
+                          <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                            Canal
+                          </p>
+                          <p className="text-[11px] text-slate-400">
+                            {canalLocked
+                              ? 'Este enlace trae un canal fijo; el cuestionario es solo de ese canal'
+                              : 'Cada canal tiene su lista. General se usa si el SSO no manda canal'}
+                          </p>
                         </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-2">
-                          {Object.keys(healthByCanal)
-                            .sort((a, b) => (a === 'default' ? -1 : b === 'default' ? 1 : a.localeCompare(b)))
-                            .map((k) => {
-                              const active = activeCanal === k;
-                              const count = (healthByCanal[k] || []).length;
-                              return (
-                                <button
-                                  key={k}
-                                  type="button"
-                                  onClick={() => switchCanal(k)}
-                                  title={`Editar cuestionario del canal ${canalDisplayLabel(k)}`}
-                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
-                                    active
-                                      ? 'bg-slate-900 text-white'
-                                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                                  }`}
-                                >
-                                  {canalDisplayLabel(k)}
-                                  <span className={active ? 'text-slate-300 font-normal' : 'text-slate-400 font-normal'}>
-                                    {count}
-                                  </span>
-                                </button>
-                              );
-                            })}
-                          <div className="inline-flex items-center gap-1.5 pl-1">
-                            <input
-                              className="w-[7.5rem] text-xs border-0 border-b border-slate-200 rounded-none px-1 py-1 outline-none focus:border-slate-400 bg-transparent placeholder:text-slate-300"
-                              value={newCanalName}
-                              onChange={(e) => setNewCanalName(e.target.value)}
-                              placeholder="Nombre del canal"
-                              title="Crea otro cuestionario (mismo producto, distinto canal SSO)"
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  addCanal();
-                                }
-                              }}
-                            />
-                            <button
-                              type="button"
-                              onClick={addCanal}
-                              disabled={!newCanalName.trim()}
-                              className="text-xs font-bold text-indigo-600 hover:text-indigo-800 disabled:opacity-30 disabled:hover:text-indigo-600"
-                              title="Crear canal con copia del cuestionario General"
-                            >
-                              +
-                            </button>
+                        {canalLocked ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-slate-900 text-white text-xs font-semibold">
+                              {canalDisplayLabel(activeCanal)}
+                              <span className="text-slate-300 font-normal">
+                                {(healthByCanal[activeCanal] || healthQuestions).length} preg.
+                              </span>
+                            </span>
+                            {PANEL_CTX.cproductor && (
+                              <span className="text-[11px] text-slate-500">
+                                cproductor {PANEL_CTX.cproductor}
+                              </span>
+                            )}
                           </div>
-                        </div>
-                      )}
-                    </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {Object.keys(healthByCanal)
+                              .sort((a, b) => (a === 'default' ? -1 : b === 'default' ? 1 : a.localeCompare(b)))
+                              .map((k) => {
+                                const active = activeCanal === k;
+                                const count = (healthByCanal[k] || []).length;
+                                return (
+                                  <button
+                                    key={k}
+                                    type="button"
+                                    onClick={() => switchCanal(k)}
+                                    title={`Editar cuestionario del canal ${canalDisplayLabel(k)}`}
+                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${active
+                                        ? 'bg-slate-900 text-white'
+                                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                      }`}
+                                  >
+                                    {canalDisplayLabel(k)}
+                                    <span className={active ? 'text-slate-300 font-normal' : 'text-slate-400 font-normal'}>
+                                      {count}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            <div className="inline-flex items-center gap-1.5 pl-1">
+                              <input
+                                className="w-[7.5rem] text-xs border-0 border-b border-slate-200 rounded-none px-1 py-1 outline-none focus:border-slate-400 bg-transparent placeholder:text-slate-300"
+                                value={newCanalName}
+                                onChange={(e) => setNewCanalName(e.target.value)}
+                                placeholder="Nombre del canal"
+                                title="Crea otro cuestionario (mismo producto, distinto canal SSO)"
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    addCanal();
+                                  }
+                                }}
+                              />
+                              <button
+                                type="button"
+                                onClick={addCanal}
+                                disabled={!newCanalName.trim()}
+                                className="text-xs font-bold text-indigo-600 hover:text-indigo-800 disabled:opacity-30 disabled:hover:text-indigo-600"
+                                title="Crear canal con copia del cuestionario General"
+                              >
+                                +
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     )}
                     <div className="inline-flex p-1 rounded-2xl bg-slate-100/80 border border-slate-200/70">
                       <button
                         type="button"
                         onClick={() => setPreguntasVista('cuestionario')}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 min-h-[40px] ${
-                          preguntasVista === 'cuestionario'
+                        className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 min-h-[40px] ${preguntasVista === 'cuestionario'
                             ? 'bg-white text-indigo-800 shadow-sm'
                             : 'text-slate-500 hover:text-slate-800'
-                        }`}
+                          }`}
                       >
                         <ClipboardList size={13} />
                         Cuestionario
@@ -785,41 +788,40 @@ export function EmisionConfigPanel() {
                       <button
                         type="button"
                         onClick={() => setPreguntasVista('puntaje')}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 min-h-[40px] ${
-                          preguntasVista === 'puntaje'
+                        className={`px-3.5 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 min-h-[40px] ${preguntasVista === 'puntaje'
                             ? 'bg-white text-indigo-800 shadow-sm'
                             : 'text-slate-500 hover:text-slate-800'
-                        }`}
+                          }`}
                       >
                         <Gauge size={13} />
                         Destino del puntaje
                       </button>
                     </div>
                     {preguntasVista === 'puntaje' ? (
-                    <FuneralScoringRulesEditor
-                      rules={reglasRamoActivo}
-                      questions={scoringRamo === '9' ? healthQuestions : (byRamo[scoringRamo] || [])}
-                      onChange={(next) => {
-                        // Funerario edita las reglas generales; cada otro ramo guarda las suyas.
-                        if (scoringRamo === '9') setScoringRules(next);
-                        else setRulesByRamo((prev) => ({ ...prev, [scoringRamo]: next }));
-                        setSaved(false);
-                      }}
-                    />
+                      <FuneralScoringRulesEditor
+                        rules={reglasRamoActivo}
+                        questions={scoringRamo === '9' ? healthQuestions : (byRamo[scoringRamo] || [])}
+                        onChange={(next) => {
+                          // Funerario edita las reglas generales; cada otro ramo guarda las suyas.
+                          if (scoringRamo === '9') setScoringRules(next);
+                          else setRulesByRamo((prev) => ({ ...prev, [scoringRamo]: next }));
+                          setSaved(false);
+                        }}
+                      />
                     ) : (
-                    <FuneralHealthQuestionsEditor
-                      questions={scoringRamo === '9' ? healthQuestions : (byRamo[scoringRamo] || [])}
-                      onChange={onHealthQuestionsChange}
-                      planOptions={funeralPlanOptions}
-                      plansLoading={funeralPlansLoading}
-                      plansError={funeralPlansError}
-                      ramoName={RAMO_NOMBRES[scoringRamo]}
-                      seedQuestions={
-                        scoringRamo === '9'
-                          ? undefined
-                          : (ramoCatalog as Partial<Record<RamoCuestionario, HealthQuestionDraft[]>>)[scoringRamo] ?? []
-                      }
-                    />
+                      <FuneralHealthQuestionsEditor
+                        questions={scoringRamo === '9' ? healthQuestions : (byRamo[scoringRamo] || [])}
+                        onChange={onHealthQuestionsChange}
+                        planOptions={funeralPlanOptions}
+                        plansLoading={funeralPlansLoading}
+                        plansError={funeralPlansError}
+                        ramoName={RAMO_NOMBRES[scoringRamo]}
+                        seedQuestions={
+                          scoringRamo === '9'
+                            ? undefined
+                            : (ramoCatalog as Partial<Record<RamoCuestionario, HealthQuestionDraft[]>>)[scoringRamo] ?? []
+                        }
+                      />
                     )}
                   </div>
                 )}
