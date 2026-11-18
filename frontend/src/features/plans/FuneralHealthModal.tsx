@@ -289,13 +289,12 @@ export function FuneralHealthModal({
                       setVisited((prev) => ({ ...prev, [t.key]: true }));
                       setErrors({});
                     }}
-                    className={`shrink-0 max-w-[13rem] truncate px-3 py-1.5 rounded-full text-xs font-bold border inline-flex items-center gap-1.5 transition-colors ${
-                      activeKey === t.key
+                    className={`shrink-0 max-w-[13rem] truncate px-3 py-1.5 rounded-full text-xs font-bold border inline-flex items-center gap-1.5 transition-colors ${activeKey === t.key
                         ? 'bg-indigo-600 text-white border-indigo-600'
                         : ready
                           ? 'bg-emerald-50 text-emerald-800 border-emerald-200 hover:border-emerald-300'
                           : 'bg-amber-50 text-amber-800 border-amber-200 hover:border-amber-300'
-                    }`}
+                      }`}
                   >
                     {ready ? <Check size={12} strokeWidth={2.6} /> : <AlertCircle size={12} strokeWidth={2.4} />}
                     {t.label}
@@ -335,114 +334,113 @@ export function FuneralHealthModal({
               const err = errors[q.id] || (answers[q.id] !== undefined ? liveErrors[q.id] : undefined);
               const label = (q.label || '').trim() || 'Pregunta';
               return (
-              <div
-                key={q.id}
-                className={`animate-fade-in ${nested ? 'pl-3 sm:pl-5 border-l-2 border-violet-200' : ''}`}
-                style={{ animationDelay: `${idx * 40}ms` }}
-              >
-                {q.type === 'boolean' ? (
-                  <div className={questionCardClass(Boolean(err), typeof answers[q.id] === 'boolean')}>
-                    <p className="font-bold text-sm text-slate-700 leading-snug">{label} *</p>
-                    {q.description && (
-                      <p className="mt-1 text-[0.78rem] leading-relaxed text-slate-500">{q.description}</p>
-                    )}
-                    <div className="mt-3 grid grid-cols-2 gap-2" role="radiogroup" aria-label={label}>
-                      {([true, false] as const).map((v) => {
-                        const picked = answers[q.id] === v;
-                        return (
-                          <button
-                            key={String(v)}
-                            type="button"
-                            role="radio"
-                            aria-checked={picked}
-                            onClick={() => setAnswer(q.id, v)}
-                            className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${
-                              picked
-                                ? 'border-indigo-500 bg-indigo-600 text-white'
-                                : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-200'
-                            }`}
-                          >
-                            {v ? 'Sí' : 'No'}
-                          </button>
-                        );
-                      })}
+                <div
+                  key={q.id}
+                  className={`animate-fade-in ${nested ? 'pl-3 sm:pl-5 border-l-2 border-violet-200' : ''}`}
+                  style={{ animationDelay: `${idx * 40}ms` }}
+                >
+                  {q.type === 'boolean' ? (
+                    <div className={questionCardClass(Boolean(err), typeof answers[q.id] === 'boolean')}>
+                      <p className="font-bold text-sm text-slate-700 leading-snug">{label} *</p>
+                      {q.description && (
+                        <p className="mt-1 text-[0.78rem] leading-relaxed text-slate-500">{q.description}</p>
+                      )}
+                      <div className="mt-3 grid grid-cols-2 gap-2" role="radiogroup" aria-label={label}>
+                        {([true, false] as const).map((v) => {
+                          const picked = answers[q.id] === v;
+                          return (
+                            <button
+                              key={String(v)}
+                              type="button"
+                              role="radio"
+                              aria-checked={picked}
+                              onClick={() => setAnswer(q.id, v)}
+                              className={`rounded-xl border px-3 py-2.5 text-sm font-semibold transition-colors ${picked
+                                  ? 'border-indigo-500 bg-indigo-600 text-white'
+                                  : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-200'
+                                }`}
+                            >
+                              {v ? 'Sí' : 'No'}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {err && <p className="text-xs text-rose-500 font-medium mt-1.5">{err}</p>}
                     </div>
-                    {err && <p className="text-xs text-rose-500 font-medium mt-1.5">{err}</p>}
-                  </div>
-                ) : q.type === 'text' ? (
-                  <div className={questionCardClass(Boolean(err), Boolean(String(answers[q.id] ?? '').trim()))}>
-                    <p className="font-bold text-sm text-slate-700 leading-snug">
-                      {label} *
-                    </p>
-                    {q.description && (
-                      <p className="mt-1 text-[0.78rem] leading-relaxed text-slate-500">{q.description}</p>
-                    )}
-                    <Textarea
-                      className="mt-3"
-                      value={String(answers[q.id] ?? '')}
-                      onChange={(e) => setAnswer(q.id, e.target.value)}
-                      rows={3}
-                    />
-                    {err && <p className="text-xs text-rose-500 font-medium mt-1.5">{err}</p>}
-                  </div>
-                ) : q.type === 'multi_select' ? (
-                  <div className={questionCardClass(Boolean(err), (Array.isArray(answers[q.id]) ? answers[q.id] as unknown[] : []).length > 0)}>
-                    <p className="font-bold text-sm text-slate-700 leading-snug">
-                      {label} *
-                    </p>
-                    {q.description && (
-                      <p className="mt-1 text-[0.78rem] leading-relaxed text-slate-500">{q.description}</p>
-                    )}
-                    <div className="mt-3 space-y-2">
-                      {(q.options ?? []).map((o) => {
-                        const picked = Array.isArray(answers[q.id])
-                          ? (answers[q.id] as string[]).includes(o.value)
-                          : false;
-                        return (
-                          <label
-                            key={o.value}
-                            className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 cursor-pointer hover:border-indigo-200"
-                          >
-                            <input
-                              type="checkbox"
-                              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600"
-                              checked={picked}
-                              onChange={(e) =>
-                                setAnswer(
-                                  q.id,
-                                  toggleMultiAnswer(answers[q.id], o.value, e.target.checked),
-                                )
-                              }
-                            />
-                            <span className="text-sm font-medium text-slate-700">{o.label}</span>
-                          </label>
-                        );
-                      })}
+                  ) : q.type === 'text' ? (
+                    <div className={questionCardClass(Boolean(err), Boolean(String(answers[q.id] ?? '').trim()))}>
+                      <p className="font-bold text-sm text-slate-700 leading-snug">
+                        {label} *
+                      </p>
+                      {q.description && (
+                        <p className="mt-1 text-[0.78rem] leading-relaxed text-slate-500">{q.description}</p>
+                      )}
+                      <Textarea
+                        className="mt-3"
+                        value={String(answers[q.id] ?? '')}
+                        onChange={(e) => setAnswer(q.id, e.target.value)}
+                        rows={3}
+                      />
+                      {err && <p className="text-xs text-rose-500 font-medium mt-1.5">{err}</p>}
                     </div>
-                    {err && <p className="text-xs text-rose-500 font-medium mt-1.5">{err}</p>}
-                  </div>
-                ) : (
-                  <div className={questionCardClass(Boolean(err), Boolean(String(answers[q.id] ?? '').trim()))}>
-                    <p className="font-bold text-sm text-slate-700 leading-snug">
-                      {label} *
-                    </p>
-                    {q.description && (
-                      <p className="mt-1 text-[0.78rem] leading-relaxed text-slate-500">{q.description}</p>
-                    )}
-                    <Select
-                      className="mt-3"
-                      value={String(answers[q.id] ?? '')}
-                      onChange={(e) => setAnswer(q.id, e.target.value)}
-                    >
-                      <option value="">— Seleccionar —</option>
-                      {(q.options ?? []).map((o) => (
-                        <option key={o.value} value={o.value}>{o.label}</option>
-                      ))}
-                    </Select>
-                    {err && <p className="text-xs text-rose-500 font-medium mt-1.5">{err}</p>}
-                  </div>
-                )}
-              </div>
+                  ) : q.type === 'multi_select' ? (
+                    <div className={questionCardClass(Boolean(err), (Array.isArray(answers[q.id]) ? answers[q.id] as unknown[] : []).length > 0)}>
+                      <p className="font-bold text-sm text-slate-700 leading-snug">
+                        {label} *
+                      </p>
+                      {q.description && (
+                        <p className="mt-1 text-[0.78rem] leading-relaxed text-slate-500">{q.description}</p>
+                      )}
+                      <div className="mt-3 space-y-2">
+                        {(q.options ?? []).map((o) => {
+                          const picked = Array.isArray(answers[q.id])
+                            ? (answers[q.id] as string[]).includes(o.value)
+                            : false;
+                          return (
+                            <label
+                              key={o.value}
+                              className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3 py-2.5 cursor-pointer hover:border-indigo-200"
+                            >
+                              <input
+                                type="checkbox"
+                                className="mt-0.5 h-4 w-4 rounded border-slate-300 text-indigo-600"
+                                checked={picked}
+                                onChange={(e) =>
+                                  setAnswer(
+                                    q.id,
+                                    toggleMultiAnswer(answers[q.id], o.value, e.target.checked),
+                                  )
+                                }
+                              />
+                              <span className="text-sm font-medium text-slate-700">{o.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                      {err && <p className="text-xs text-rose-500 font-medium mt-1.5">{err}</p>}
+                    </div>
+                  ) : (
+                    <div className={questionCardClass(Boolean(err), Boolean(String(answers[q.id] ?? '').trim()))}>
+                      <p className="font-bold text-sm text-slate-700 leading-snug">
+                        {label} *
+                      </p>
+                      {q.description && (
+                        <p className="mt-1 text-[0.78rem] leading-relaxed text-slate-500">{q.description}</p>
+                      )}
+                      <Select
+                        className="mt-3"
+                        value={String(answers[q.id] ?? '')}
+                        onChange={(e) => setAnswer(q.id, e.target.value)}
+                      >
+                        <option value="">— Seleccionar —</option>
+                        {(q.options ?? []).map((o) => (
+                          <option key={o.value} value={o.value}>{o.label}</option>
+                        ))}
+                      </Select>
+                      {err && <p className="text-xs text-rose-500 font-medium mt-1.5">{err}</p>}
+                    </div>
+                  )}
+                </div>
               );
             })
           )}
