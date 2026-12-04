@@ -78,6 +78,15 @@ function normalizeTipoCedula(v, identificacion) {
   return ['V', 'E', 'J', 'G', 'C'].includes(s) ? s : 'V';
 }
 
+const MSG_SOLO_NATURALES = 'El titular y los asegurados deben ser persona natural (V, E o pasaporte); J, G y C solo se admiten como tomador.';
+
+/** J/G/C por el tipo declarado o por la letra que antecede al número («J-15678901»). */
+function esJuridicoDeclarado(p = {}) {
+  if (esTipoJuridico(p.tipoDoc)) return true;
+  if (cleanString(p.tipoDoc).toUpperCase().charAt(0) === 'P') return false; // pasaporte puede empezar con J/G/C
+  return /^\s*[JGC]\s*-?\s*\d/i.test(cleanString(p.identificacion));
+}
+
 /**
  * Reglas de identidad de personas (antes de cotizar/validar/emitir). Lista de errores (vacía = OK).
  *  - Persona jurídica (J/G/C) solo como tomador: nunca titular, asegurado ni beneficiario.
@@ -91,11 +100,11 @@ function validatePersonasIdentidades(state = {}) {
   const beneficiarios = Array.isArray(funeral.beneficiarios) ? funeral.beneficiarios : [];
   const titular = asegurados[0] || tomador;
 
-  if (esTipoJuridico(titular.tipoDoc)) {
-    errors.push('Una persona jurídica (RIF J/G/C) solo puede ser tomador; el titular debe ser persona natural.');
+  if (esJuridicoDeclarado(titular)) {
+    errors.push(`Titular: ${MSG_SOLO_NATURALES}`);
   }
   asegurados.slice(1).forEach((a, i) => {
-    if (esTipoJuridico(a.tipoDoc)) errors.push(`Asegurado ${i + 2}: una persona jurídica (RIF J/G/C) no puede ser asegurado.`);
+    if (esJuridicoDeclarado(a)) errors.push(`Asegurado ${i + 2}: ${MSG_SOLO_NATURALES}`);
   });
   // [benef-juridico 16-nov-2026] Beneficiario de la lista J/G/C (p. ej. empresa con parentesco «Socio (a)»):
   // se admite con RIF de 9 dígitos y razón social, como en SysIP.
