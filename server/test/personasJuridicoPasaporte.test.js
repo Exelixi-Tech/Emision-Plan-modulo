@@ -151,3 +151,21 @@ test('RCV: V sin cambios', () => {
   assert.equal(p.tipo_cedula_tomador, 'V');
   assert.equal(p.rif_tomador, '19529692');
 });
+
+test('personas: caso QA 9-1-1000002318 — asegurados J-15678901 y J-18041041 → error de negocio', () => {
+  const nat = { tipoDoc: 'V', identificacion: '12345678', nombre: 'ANA', apellido: 'PEREZ', sexo: 'F', estadoCivil: 'S', fechaNac: '1990-05-10' };
+  const jur = (id) => ({ tipoDoc: 'J', identificacion: id, nombre: 'X', apellido: 'Y', sexo: 'M', estadoCivil: 'S', fechaNac: '1980-01-01' });
+  const errs = personasMapper.validatePersonasIdentidades(estadoPersonas(nat, [nat, jur('15678901'), jur('18041041')]));
+  assert.equal(errs.length, 2);
+  assert.match(errs[0], /El titular y los asegurados deben ser persona natural \(V, E o pasaporte\)/);
+});
+
+test('personas: letra J en el número con tipo V, o titular G → error; E/P y tomador J siguen pasando', () => {
+  const nat = { tipoDoc: 'V', identificacion: '12345678', nombre: 'ANA', apellido: 'PEREZ' };
+  assert.equal(personasMapper.validatePersonasIdentidades(estadoPersonas(nat, [nat, { ...nat, identificacion: 'J-15678901' }])).length, 1);
+  assert.equal(personasMapper.validatePersonasIdentidades(estadoPersonas(nat, [{ ...nat, tipoDoc: 'G' }])).length, 1);
+  assert.deepEqual(personasMapper.validatePersonasIdentidades(estadoPersonas(
+    { tipoDoc: 'J', identificacion: '313005495', nombre: 'EMPRESA C.A.' },
+    [nat, { ...nat, tipoDoc: 'E', identificacion: '81234567' }, { ...nat, tipoDoc: 'P', identificacion: '123456789' }],
+  )), []);
+});
