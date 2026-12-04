@@ -219,6 +219,19 @@ function resolveNedadAsegurado(a) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
+/**
+ * Usuario de la emisión (cusuario). Prioridad: 1) metadata.cusuario (sesión SSO/Nexus);
+ * 2) solo origen marketplace (enlace directo, sin usuario de sesión) y MARKETPLACE_CUSUARIO_ENLACE entero > 0;
+ * 3) undefined (el SP usa su valor por defecto). Los demás canales no cambian.
+ */
+function resolveCusuarioEmision(metadata = {}, env = process.env) {
+  if (metadata.cusuario) return parseInt(metadata.cusuario, 10);
+  const origen = String(metadata.origen ?? metadata.source ?? '').trim().toLowerCase();
+  if (origen !== 'marketplace') return undefined;
+  const n = parseInt(String(env.MARKETPLACE_CUSUARIO_ENLACE ?? '').trim(), 10);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
+}
+
 /** Canal alterno La Mundial: vacío → null; entero positivo válido. */
 function parseCanalAltOptional(value) {
   if (value === undefined || value === null) return null;
@@ -314,7 +327,7 @@ function buildEmissionPersonRequest(state, cotizacion, overrides = {}) {
   const ctipocanal = metadata.ctipocanal !== undefined && String(metadata.ctipocanal).trim() !== ''
     ? metadata.ctipocanal
     : undefined;
-  const cusuario = metadata.cusuario ? parseInt(metadata.cusuario, 10) : undefined;
+  const cusuario = resolveCusuarioEmision(metadata);
   const ccanalalt = parseCanalAltOptional(metadata.ccanalalt_in ?? metadata.ccanalalt);
   const cscanalalt = parseCanalAltOptional(metadata.cscanalalt_in ?? metadata.cscanalalt);
   const plan = overrides.plan || state.selectedPlan?.cplan || '';
@@ -637,5 +650,6 @@ module.exports = {
     resolveNedadAsegurado,
     todayYmd,
     genInternalPolicyId,
+    resolveCusuarioEmision,
   },
 };
