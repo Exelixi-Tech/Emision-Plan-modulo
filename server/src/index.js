@@ -59,7 +59,7 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
-// Mesa/config: mint JWT revision-panel sin nexus_token (iframe SysIP con token viejo).
+// Mesa/config: cambia el token de panel del iframe SysIP por uno fresco (exige token de panel firmado).
 app.use('/api/revision', revisionPanelRoutes);
 // Operadores: pendientes post-emisión (solo lectura, token POST_EMISION_TOKEN; sin nexus_token).
 app.use('/api/internal/post-emision', postEmisionRoutes);

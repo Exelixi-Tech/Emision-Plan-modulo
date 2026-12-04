@@ -190,7 +190,22 @@ const OCR_DOC_LABELS: Record<string, string> = {
 };
 
 /** Uploads OCR viven en `/ocr/files/...`, no en `/emision/files/...`. */
+/** Los uploads del OCR (`/ocr/files/...`) ya no son públicos: el enlace lleva el token de la mesa. */
 function resolveDocUrl(url: string): string {
+  const resolved = resolveDocUrlBase(url);
+  if (!resolved.includes('/ocr/files/')) return resolved;
+  const token = readPanelToken();
+  if (!token) return resolved;
+  try {
+    const u = new URL(resolved, window.location.origin);
+    u.searchParams.set('nexus_token', token);
+    return u.toString();
+  } catch {
+    return resolved;
+  }
+}
+
+function resolveDocUrlBase(url: string): string {
   const trimmed = url.trim();
   if (!trimmed) return trimmed;
 
@@ -350,6 +365,7 @@ async function bootstrapRevisionToken(): Promise<boolean> {
   const token = await bootstrapPanelToken({
     panel: 'revision',
     empresaId: EMPRESA_ID || 1,
+    current: readPanelToken(),
   });
   if (!token) return false;
   replacePanelToken(token);

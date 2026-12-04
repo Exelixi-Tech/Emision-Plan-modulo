@@ -114,6 +114,32 @@ const bridgeHost = () =>
 const QUERY_KEY   = 'sid';
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+/**
+ * Clave de la sesión del flujo: Nexus la entrega en la URL (`&fk=`) junto al sid y la exige en
+ * session/save/done/navigate (cabecera x-flow-key). Se guarda por sid para sobrevivir a limpiezas de la URL.
+ */
+const FLOW_KEY_PARAM = 'fk';
+const flowKeyStorageKey = (sid: string) => `exelixi_flow_key_${sid}`;
+
+function rememberFlowKey(sid: string, key: string): void {
+  try { sessionStorage.setItem(flowKeyStorageKey(sid), key); } catch { /* ignore */ }
+}
+
+function getFlowKey(sid: string | null): string | null {
+  if (!sid) return null;
+  try {
+    const fromUrl = new URL(window.location.href).searchParams.get(FLOW_KEY_PARAM);
+    if (fromUrl) { rememberFlowKey(sid, fromUrl); return fromUrl; }
+  } catch { /* ignore */ }
+  try { return sessionStorage.getItem(flowKeyStorageKey(sid)); } catch { return null; }
+}
+
+/** sid de una URL /api/flow/{session|save|done|navigate}/:sid, o null si no es del bridge. */
+function flowSidOf(url: string): string | null {
+  const m = /\/api\/flow\/(?:session|save|done|navigate)\/([^/?#]+)/.exec(url);
+  return m ? decodeURIComponent(m[1]) : null;
+}
+
 function getSidFromUrl(): string | null {
   try {
     return new URL(window.location.href).searchParams.get(QUERY_KEY);
@@ -162,7 +188,7 @@ async function tryAutoStart(nexusToken: string): Promise<string | null> {
 
     if (!r.ok) return null;
 
-    const data = await r.json() as { success: boolean; data?: { sid: string; firstUrl: string } };
+    const data = await r.json() as { success: boolean; data?: { sid: string; firstUrl: string; flowKey?: string } };
     if (!data.success || !data.data?.sid) return null;
 
     const sid = data.data.sid;
@@ -170,6 +196,10 @@ async function tryAutoStart(nexusToken: string): Promise<string | null> {
     try {
       const url = new URL(window.location.href);
       url.searchParams.set('sid', sid);
+      if (data.data.flowKey) {
+        url.searchParams.set(FLOW_KEY_PARAM, data.data.flowKey);
+        rememberFlowKey(sid, data.data.flowKey);
+      }
       window.history.replaceState({}, '', url.toString());
     } catch { /* ignore */ }
 
@@ -186,6 +216,8 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
     'Content-Type': 'application/json',
     ...(init?.headers as Record<string, string> || {}),
   };
+  const flowKey = getFlowKey(flowSidOf(url));
+  if (flowKey) headers['x-flow-key'] = flowKey;
   const r = await fetch(url, { ...init, headers });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   return (await r.json()) as T;

@@ -1,19 +1,24 @@
 /**
- * Bootstrap token mesa técnica / parametrizador (iframe SysIP).
- * No exige nexus_token: el iframe a menudo trae un JWT viejo o de otro scope.
+ * Bootstrap token mesa técnica / parametrizador (iframe SysIP): cambia un token de panel (config-panel /
+ * revision-panel, aunque esté vencido) por uno fresco. Exige ese token firmado (middleware panelSession) y acuña
+ * solo para la empresa del token; `?empresaId=` se ignora.
  */
 const express = require('express');
 const { fetchPanelToken } = require('../services/nexusRevisionToken');
+const requirePanelSession = require('../middleware/panelSession');
 
 const router = express.Router();
 
-router.get('/panel-token', async (req, res) => {
+router.get('/panel-token', requirePanelSession, async (req, res) => {
   try {
     const panelRaw = String(req.query.panel || 'revision').toLowerCase();
     const panel =
       panelRaw === 'config' || panelRaw === 'preguntas' ? panelRaw : 'revision';
     const data = await fetchPanelToken({
-      empresaId: Number(req.query.empresaId) || 1,
+      // La empresa sale del token verificado; el query solo vale en el modo legado (REVISION_PANEL_TOKEN_PUBLIC).
+      empresaId: req.panelSession
+        ? req.panelSession.empresaId
+        : Number(req.query.empresaId) || 1,
       producto: String(req.query.producto || 'funerario'),
       modulo: String(req.query.modulo || 'emision'),
       panel,
