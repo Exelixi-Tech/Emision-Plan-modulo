@@ -79,11 +79,14 @@ export function PatrimonialPlansStep() {
   };
   const [selectedProductorId, setSelectedProductorId] = useState<string>(initialProductorId);
 
+  const esEmbarcacion = String(effectiveMeta.cproducto ?? '').trim().toUpperCase() === 'EMB';
+  const brokersCproducto = esEmbarcacion ? 'EMB' : undefined;
+
   useEffect(() => {
     if (!showProductorSelector) return;
     let cancelled = false;
     setBrokersLoading(true);
-    getBrokers()
+    getBrokers(brokersCproducto)
       .then((items) => {
         if (!cancelled) setBrokers(items);
       })
@@ -94,7 +97,7 @@ export function PatrimonialPlansStep() {
         if (!cancelled) setBrokersLoading(false);
       });
     return () => { cancelled = true; };
-  }, [showProductorSelector]);
+  }, [showProductorSelector, brokersCproducto]);
 
   const handleSelectProductor = (val: string, lbl: string) => {
     setSelectedProductorId(val);

@@ -670,23 +670,80 @@ const FRECUENCIAS_GENERIC_FALLBACK = [
  * @returns {Promise<Array<{ code: string, label: string, ndias?: number|null }>>}
  */
 /**
- * Productores / Brokers desde Sis2000 (POST /api/v1/valrep/brokers)
+ * Productores / Brokers desde Sis2000 (POST /api/v1/valrep/brokers).
+ * Si se indica `cproducto`, solicita la lista filtrada por producto habilitado.
+ * @param {string} [cproducto]
  * @returns {Promise<Array<{ code: number, label: string }>>}
  */
-async function getValrepBrokers() {
-  // Solo el nest-api configurado, con apikey. Sin respaldo a otros ambientes: el respaldo hacia QA
-  // devolvía el catálogo de QA en prod (faltaban productores nuevos) y ocultaba el 401/403.
-  const response = await axios.post(
-    `${getBaseUrl()}/api/v1/valrep/brokers`,
-    {},
-    { headers: buildHeaders(getNestMonitorAppIdHeader()), timeout: getTimeout(), validateStatus: () => true },
-  );
-  if (response.status < 200 || response.status >= 300 || response.data?.status === false) {
-    const err = new Error(formatNestApiErrorMessage(response.data, `nest-api brokers HTTP ${response.status}`));
-    err.response = { status: response.status };
-    throw err;
+async function getValrepBrokers(cproducto) {
+  const prod = cproducto != null ? String(cproducto).trim() : '';
+  const nestUrl = `${getBaseUrl()}/api/v1/valrep/brokers`;
+
+  let raw = [];
+
+  if (!prod) {
+    // Solo el nest-api configurado, con apikey. Sin respaldo a otros ambientes: el respaldo hacia QA
+    // devolvía el catálogo de QA en prod (faltaban productores nuevos) y ocultaba el 401/403.
+    const response = await axios.post(
+      nestUrl,
+      {},
+      { headers: buildHeaders(getNestMonitorAppIdHeader()), timeout: getTimeout(), validateStatus: () => true },
+    );
+    if (response.status < 200 || response.status >= 300 || response.data?.status === false) {
+      const err = new Error(formatNestApiErrorMessage(response.data, `nest-api brokers HTTP ${response.status}`));
+      err.response = { status: response.status };
+      throw err;
+    }
+    raw = response.data?.data?.broker ?? response.data?.broker ?? [];
+  } else {
+    const body = { cproducto: prod };
+    const sysipPrimary = `${process.env.LAMUNDIAL_CARDS_URL || process.env.LAMUNDIAL_EMISSION_URL || 'https://qaapisys2000.lamundialdeseguros.com'}/api/v1/valrep/brokers`;
+    const sysipProd = 'https://apisys2000.lamundialdeseguros.com/api/v1/valrep/brokers';
+    // Cuando se pide filtro por producto, consultar primero SysIP-backend (soporta { cproducto }).
+    const urls = [...new Set([sysipPrimary, nestUrl, sysipProd])];
+
+    let fallbackRaw = [];
+    let filteredMatched = false;
+    let lastError = null;
+
+    for (const url of urls) {
+      try {
+        const headers = url === nestUrl
+          ? buildHeaders(getNestMonitorAppIdHeader())
+          : { 'Content-Type': 'application/json' };
+        const response = await axios.post(
+          url,
+          body,
+          {
+            headers,
+            timeout: 10_000,
+            validateStatus: () => true,
+          },
+        );
+        if (response.status >= 200 && response.status < 300 && response.data?.status !== false) {
+          const list = response.data?.data?.broker ?? response.data?.broker ?? [];
+          if (response.data?.data?.filtered === true) {
+            raw = list;
+            filteredMatched = true;
+            break;
+          }
+          if (list.length > 0 && !fallbackRaw.length) {
+            fallbackRaw = list;
+          }
+        }
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    if (!filteredMatched && fallbackRaw.length) {
+      raw = fallbackRaw;
+    }
+
+    if (!filteredMatched && !raw.length && lastError) {
+      throw lastError;
+    }
   }
-  const raw = response.data?.data?.broker ?? response.data?.broker ?? [];
 
   return raw
     .map((b) => ({
