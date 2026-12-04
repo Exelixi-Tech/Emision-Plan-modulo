@@ -190,15 +190,126 @@ async function getPlanes(cramoSso, canal = {}) {
   throw buildError(response.status, response.data, endpoint);
 }
 
+const BCV_RATE_BUDGET_MS = 8_000;
+const BCV_RATE_MIN_ATTEMPT_MS = 1_000;
+
+function todayCaracasYmd(now = new Date()) {
+  try {
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Caracas' }).format(now);
+  } catch (_) {
+    return now.toISOString().slice(0, 10);
+  }
+}
+
+function parsePositiveRate(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : 0;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return 0;
+    const n = Number(trimmed);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+  return 0;
+}
+
+function awaitWithinBudget(promise, timeoutMs) {
+  let timer;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`Tiempo de espera excedido (${timeoutMs}ms)`);
+      err.code = 'BCV_AUTH_TIMEOUT';
+      reject(err);
+    }, timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  return Promise.race([promise, timeoutPromise]).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
+function deriveRateFromAmounts(mprima, mprimaext) {
+  const bs = Number(mprima);
+  const ext = Number(mprimaext);
+  if (!Number.isFinite(bs) || !Number.isFinite(ext) || bs <= 0 || ext <= 0) {
+    return 0;
+  }
+  return Number((bs / ext).toFixed(4));
+}
+
+/**
+ * Obtiene la tasa BCV USD vigente vía nest-api.
+ * Intenta primero la tasa del día (/api/v1/moneda/tasa-bcv) y, si no hay publicación
+ * para la fecha (feriado/fin de semana) o falla la consulta, intenta la última tasa
+ * vigente (/api/v1/reaseguro/tasa-bcv) dentro de un presupuesto de tiempo acotado.
+ * @param {string} [base]
+ * @returns {Promise<number>} tasa > 0 o 0 si no estuvo disponible
+ */
+async function fetchCurrentBcvUsdRate(base = getBaseUrl()) {
+  const fecha = todayCaracasYmd();
+  const totalBudget = Math.min(getTimeout(), BCV_RATE_BUDGET_MS);
+  const deadline = Date.now() + totalBudget;
+
+  let baseOpts;
+  try {
+    const authBudget = Math.max(
+      Math.min(totalBudget, BCV_RATE_MIN_ATTEMPT_MS),
+      Math.floor(totalBudget / 2),
+    );
+    baseOpts = await awaitWithinBudget(
+      axiosOpts({ timeout: totalBudget }),
+      authBudget,
+    );
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.warn(`[Patrimonial] Error preparando consulta de tasa BCV: ${msg}`);
+    return 0;
+  }
+
+  const endpoints = [
+    `${base}/api/v1/moneda/tasa-bcv?fecha=${encodeURIComponent(fecha)}`,
+    `${base}/api/v1/reaseguro/tasa-bcv?fecha=${encodeURIComponent(fecha)}&moneda=USD`,
+  ];
+
+  for (let i = 0; i < endpoints.length; i += 1) {
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+
+    const attemptsLeft = endpoints.length - i;
+    const attemptTimeout = Math.max(
+      Math.min(remaining, Math.floor(remaining / attemptsLeft)),
+      Math.min(remaining, BCV_RATE_MIN_ATTEMPT_MS),
+    );
+    const url = endpoints[i];
+    try {
+      const response = trackResponse(
+        await axios.get(url, { ...baseOpts, timeout: attemptTimeout }),
+      );
+      if (response.status >= 200 && response.status < 300) {
+        const body = response.data?.data ?? response.data;
+        const rate = parsePositiveRate(body?.ptasa ?? body?.tasa ?? body?.ptasamon);
+        if (rate > 0) return rate;
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn(`[Patrimonial] Error consultando tasa BCV en ${url}: ${msg}`);
+    }
+  }
+
+  return 0;
+}
+
 /**
  * Normaliza y agrega las coberturas retornadas por spCalculoRiesgoGeneral / quote-generalRisks.
  * @param {Array<object>|object} rawData
- * @param {number} [ptasamonFallback=1]
+ * @param {number} [ptasamonFallback=0]
  * @returns {{ mprima: number, mprimaext: number, ptasa: number, sumaAsegurada: number, coberturas: Array<object> }}
  */
-function aggregateQuoteData(rawData, ptasamonFallback = 1) {
+function aggregateQuoteData(rawData, ptasamonFallback = 0) {
+  const fallbackRate = parsePositiveRate(ptasamonFallback);
   if (!rawData) {
-    return { mprima: 0, mprimaext: 0, ptasa: ptasamonFallback || 1, sumaAsegurada: 0, coberturas: [] };
+    return { mprima: 0, mprimaext: 0, ptasa: fallbackRate, sumaAsegurada: 0, coberturas: [] };
   }
 
   function normalizeItem(row) {
@@ -226,10 +337,23 @@ function aggregateQuoteData(rawData, ptasamonFallback = 1) {
   if (!Array.isArray(rawData) && (rawData.mprima != null || rawData.mprimaext != null)) {
     const rawCob = Array.isArray(rawData.coberturas) ? rawData.coberturas : (Array.isArray(rawData.data) ? rawData.data : []);
     const normalizedCoberturas = rawCob.map(normalizeItem);
+    const mprima = Number(rawData.mprima ?? 0);
+    const mprimaext = Number(rawData.mprimaext ?? 0);
+    let covPtasa = 0;
+    for (const row of rawCob) {
+      covPtasa = parsePositiveRate(row?.ptasa) || parsePositiveRate(row?.ptasamon);
+      if (covPtasa > 0) break;
+    }
+    const ptasa =
+      parsePositiveRate(rawData.ptasa) ||
+      parsePositiveRate(rawData.ptasamon) ||
+      covPtasa ||
+      fallbackRate ||
+      deriveRateFromAmounts(mprima, mprimaext);
     return {
-      mprima: Number(rawData.mprima ?? 0),
-      mprimaext: Number(rawData.mprimaext ?? 0),
-      ptasa: Number(rawData.ptasa ?? rawData.ptasamon ?? ptasamonFallback ?? 1),
+      mprima,
+      mprimaext,
+      ptasa,
       sumaAsegurada: Number(rawData.sumaAsegurada ?? rawData.msuma ?? 0),
       coberturas: normalizedCoberturas,
     };
@@ -239,22 +363,25 @@ function aggregateQuoteData(rawData, ptasamonFallback = 1) {
   let totalPrimaExt = 0;
   let totalPrimaBs = 0;
   let maxSuma = 0;
-  let ptasa = ptasamonFallback || 0;
+  let rowPtasa = parsePositiveRate(!Array.isArray(rawData) ? (rawData.ptasa ?? rawData.ptasamon) : 0);
 
   const coberturas = items.map((row) => {
     const mapped = normalizeItem(row);
     if (mapped.sumaAsegurada && mapped.sumaAsegurada > maxSuma) maxSuma = mapped.sumaAsegurada;
     totalPrimaExt += mapped.mprimaext;
     totalPrimaBs += mapped.mprima;
-    if (row.ptasa != null && !ptasa) ptasa = Number(row.ptasa);
-    if (row.ptasamon != null && !ptasa) ptasa = Number(row.ptasamon);
+    if (!rowPtasa) {
+      rowPtasa = parsePositiveRate(row.ptasa) || parsePositiveRate(row.ptasamon);
+    }
     return mapped;
   });
 
+  const ptasa = rowPtasa || fallbackRate || deriveRateFromAmounts(totalPrimaBs, totalPrimaExt);
+
   return {
-    mprima: totalPrimaBs || (totalPrimaExt * (ptasa || 1)),
+    mprima: totalPrimaBs || (ptasa > 0 ? Number((totalPrimaExt * ptasa).toFixed(2)) : 0),
     mprimaext: totalPrimaExt,
-    ptasa: ptasa || 1,
+    ptasa,
     sumaAsegurada: maxSuma || 0,
     coberturas,
   };
@@ -287,9 +414,16 @@ async function quoteGeneralRisks({
     pdescuento: Number(pdescuento || 0),
     precargo: Number(precargo || 0),
   };
-  if (ptasamon != null && Number(ptasamon) > 0) {
-    payload.ptasamon = Number(ptasamon);
+  const explicitRate = parsePositiveRate(ptasamon);
+  const resolvedPtasamon = explicitRate || await fetchCurrentBcvUsdRate(base);
+  if (!(resolvedPtasamon > 0)) {
+    const err = new Error('No se pudo obtener la tasa BCV vigente para cotizar. Intente nuevamente.');
+    err.code = 'BCV_RATE_UNAVAILABLE';
+    err.httpStatus = 503;
+    err.endpoint = '/api/v1/moneda/tasa-bcv';
+    throw err;
   }
+  payload.ptasamon = resolvedPtasamon;
   if (cproductor != null && String(cproductor).trim() !== '') {
     const prodNum = parseInt(String(cproductor).replace(/\D/g, ''), 10);
     payload.cproductor = prodNum || String(cproductor).trim();
@@ -316,7 +450,8 @@ async function quoteGeneralRisks({
 
   if (ok) {
     const rawResult = data?.data ?? data?.recordset ?? data;
-    const aggregated = aggregateQuoteData(rawResult, payload.ptasamon);
+    const responseRate = parsePositiveRate(data?.ptasa ?? data?.ptasamon);
+    const aggregated = aggregateQuoteData(rawResult, responseRate || payload.ptasamon);
     return {
       status: true,
       data: Array.isArray(data?.data) ? data.data : aggregated.coberturas,
@@ -388,5 +523,6 @@ module.exports = {
   quoteGeneralRisks,
   createEmissionGeneralRisk,
   aggregateQuoteData,
+  fetchCurrentBcvUsdRate,
   DEFAULT_RAMO,
 };
