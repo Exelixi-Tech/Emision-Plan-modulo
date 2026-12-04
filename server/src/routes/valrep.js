@@ -50,9 +50,10 @@ router.get('/state', async (_req, res) => {
   }
 });
 
-router.get('/brokers', async (_req, res) => {
+router.get('/brokers', async (req, res) => {
   try {
-    const items = await getValrepBrokers();
+    const cproducto = req.query.cproducto != null ? String(req.query.cproducto).trim() : '';
+    const items = await getValrepBrokers(cproducto || undefined);
     res.json({ ok: true, source: 'nest-api', items });
   } catch (err) {
     logError('brokers', err);
