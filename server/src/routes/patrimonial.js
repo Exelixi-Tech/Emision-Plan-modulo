@@ -143,6 +143,47 @@ router.get('/planes', async (req, res) => {
   }
 });
 
+/**
+ * Convierte una tasa positiva válida (solo number finito o string numérico no vacío).
+ * Rechaza booleanos, objetos y arreglos que Number() coerciona indebidamente (p. ej. true -> 1).
+ */
+function parseOptionalPositiveRate(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : undefined;
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    const n = Number(trimmed);
+    return Number.isFinite(n) && n > 0 ? n : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Detecta cotizaciones heredadas previas al fix de tasa BCV donde ptasa=1 es artificial:
+ * - falta mprima o es 0 con mprimaext > 0 (objeto precalculado sin Bs),
+ * - el cociente mprima / mprimaext contradice 1 Bs/$ (p. ej. 60000 / 120 = 500 vs ptasa = 1), o
+ * - coberturas sin mprima > 0 (mprima sintetizado por totalPrimaExt * 1).
+ */
+function hasInconsistentLegacyQuoteRate(quote) {
+  if (!quote || typeof quote !== 'object') return false;
+  const ptasa = parseOptionalPositiveRate(quote.ptasa);
+  if (ptasa !== 1) return false;
+  const mprimaext = parseOptionalPositiveRate(quote.mprimaext);
+  if (mprimaext == null) return false;
+  const mprima = parseOptionalPositiveRate(quote.mprima);
+  if (mprima == null) return true;
+  if (Math.abs((mprima / mprimaext) - 1) > 0.05) return true;
+  if (Array.isArray(quote.coberturas) && quote.coberturas.length > 0) {
+    const hasPositiveCoverageBs = quote.coberturas.some(
+      (c) => parseOptionalPositiveRate(c?.mprima) != null,
+    );
+    if (!hasPositiveCoverageBs) return true;
+  }
+  return false;
+}
+
 // ── POST /cotizacion /quote-generalRisks ──────────────────────────────────────
 async function handleQuote(req, res) {
   const body = req.body || {};
@@ -168,11 +209,15 @@ async function handleQuote(req, res) {
     'A',
   ).trim();
 
-  const ptasamon = body.ptasamon != null
-    ? Number(body.ptasamon)
-    : (body.ptasa != null ? Number(body.ptasa) : (body.state?.quote?.ptasa != null
-      ? Number(body.state.quote.ptasa)
-      : (body.state?.ptasamon != null ? Number(body.state.ptasamon) : undefined)));
+  const legacyQuoteInconsistent = hasInconsistentLegacyQuoteRate(body.state?.quote);
+  const inheritedStateRate = legacyQuoteInconsistent
+    ? undefined
+    : (parseOptionalPositiveRate(body.state?.quote?.ptasa) ?? parseOptionalPositiveRate(body.state?.ptasamon));
+
+  const ptasamon =
+    parseOptionalPositiveRate(body.ptasamon) ??
+    parseOptionalPositiveRate(body.ptasa) ??
+    inheritedStateRate;
 
   const cuotas = body.cuotas != null
     ? Number(body.cuotas)
@@ -308,9 +353,18 @@ async function handleEmit(req, res) {
     .map((v) => Number(v))
     .find((v) => Number.isFinite(v) && v > 0);
   const ifrecuencia = frecuencia || state.rcv?.frecuencia || state.frecuencia || 'A';
-  const ptasamon = state.quote?.ptasa != null
-    ? Number(state.quote.ptasa)
-    : (state.ptasamon != null ? Number(state.ptasamon) : undefined);
+  if (hasInconsistentLegacyQuoteRate(state.quote)) {
+    return res.status(409).json({
+      success: false,
+      status: false,
+      code: 'STALE_QUOTE_RATE',
+      message: 'La cotización tiene una tasa desactualizada (1 Bs/$). Vuelve al paso de plan para recotizar con la tasa BCV vigente antes de emitir.',
+      stage: 'emit',
+    });
+  }
+  const ptasamon =
+    parseOptionalPositiveRate(state.quote?.ptasa) ??
+    parseOptionalPositiveRate(state.ptasamon);
   const cuotas = state.cuotas != null ? Number(state.cuotas) : 1;
 
   const metaCanal = state.metadataCanal || {};
