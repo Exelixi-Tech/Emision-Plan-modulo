@@ -11,6 +11,7 @@ const express = require('express');
 const patrimonialClient = require('../services/patrimonialClient');
 const { mapWizardToGeneralRisksEmitDto } = require('../services/patrimonialMapper');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
+const { aplicarVerificacionPago, logVerificacionEmitida } = require('../services/pagoVerificacion');
 const { recordFuneralEmissionFlexible } = require('../services/nexusFuneralSubmission');
 const { archiveExpedienteAfterEmit } = require('../services/expedienteArchive');
 
@@ -248,7 +249,7 @@ router.post('/quote-generalRisks', handleQuote);
 // ── POST /emision /generalRisks ───────────────────────────────────────────────
 async function handleEmit(req, res) {
   const { state: rawState, plan: bodyPlan, frecuencia } = req.body || {};
-  const state = withNexusMetadata(rawState, req.nexusMetadata);
+  let state = withNexusMetadata(rawState, req.nexusMetadata);
 
   if (!state || !state.tomador) {
     // Si viene en el formato directo generalRisks (keys, tomador, bien_asegurado...)
@@ -294,6 +295,11 @@ async function handleEmit(req, res) {
       message: 'state.tomador o payload generalRisks (keys, tomador, bien_asegurado) requerido para emitir la póliza.',
     });
   }
+
+  // Pago declarado por el navegador: se verifica en servidor antes de emitir/cobrar (EMISION_PAGO_VERIFICACION).
+  const pagoCheck = await aplicarVerificacionPago(state, { nexusMetadata: req.nexusMetadata, flujo: 'patrimonial' });
+  if (pagoCheck.rechazo) return res.status(pagoCheck.rechazo.status).json(pagoCheck.rechazo.body);
+  state = pagoCheck.state;
 
   const cplan = bodyPlan || state.selectedPlan?.cplan || state.cplan;
   if (!cplan) {
@@ -359,6 +365,7 @@ async function handleEmit(req, res) {
     });
 
     // 5. Genera recibo de caja si aplica
+    logVerificacionEmitida(pagoCheck.verificacion, emitted);
     const emitMetadata = { ...metadata };
     const url_ingreso_caja = await resolveIngresoCajaAfterPayment(state, {
       cnrecibo: emitted.cnrecibo,

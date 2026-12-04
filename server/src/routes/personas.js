@@ -15,6 +15,7 @@ const personasMapper = require('../services/personasMapper');
 const { resolveNedadAsegurado } = personasMapper;
 const { assertPersonasCanEmit } = require('../services/assertPersonasCanEmit');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
+const { aplicarVerificacionPago, logVerificacionEmitida } = require('../services/pagoVerificacion');
 const { registrarPendiente } = require('../services/postEmisionPendiente');
 const {
   recordFuneralEmissionFlexible,
@@ -435,7 +436,7 @@ router.post('/validacion', async (req, res) => {
 // Recibe el estado del wizard: { state: { tomador, funeral, selectedPlan }, frecuencia? }
 router.post('/emision', async (req, res) => {
   const { state: rawState, frecuencia } = req.body || {};
-  const state = withNexusMetadata(rawState, req.nexusMetadata);
+  let state = withNexusMetadata(rawState, req.nexusMetadata);
   const funeral = state?.funeral || {};
   const cplan = state?.selectedPlan?.cplan;
   const cramo = resolvePersonasCramo({
@@ -450,6 +451,11 @@ router.post('/emision', async (req, res) => {
   if (!cplan) {
     return res.status(400).json({ success: false, code: 'MISSING_PLAN', message: 'Debe seleccionar un plan funerario (selectedPlan.cplan).' });
   }
+
+  // Pago declarado por el navegador: se verifica en servidor antes de emitir/cobrar (EMISION_PAGO_VERIFICACION).
+  const pagoCheck = await aplicarVerificacionPago(state, { nexusMetadata: req.nexusMetadata, flujo: 'personas' });
+  if (pagoCheck.rechazo) return res.status(pagoCheck.rechazo.status).json(pagoCheck.rechazo.body);
+  state = pagoCheck.state;
   if (!isPersonasCplan(cplan, state?.metadataCanal?.cproducto)) {
     return res.status(400).json({
       success: false,
@@ -630,6 +636,7 @@ router.post('/emision', async (req, res) => {
       authToken: req.nexusToken,
     });
 
+    logVerificacionEmitida(pagoCheck.verificacion, emitted);
     const emitMetadata = { ...metadata };
     const url_ingreso_caja = await resolveIngresoCajaAfterPayment(state, {
       cnrecibo: emitted.cnrecibo,

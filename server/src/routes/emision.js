@@ -19,6 +19,7 @@ const { archiveExpedienteAfterEmit } = require('../services/expedienteArchive');
 const { registerIssuedPolicy } = require('../services/nexusEmisionFeed');
 const { registrarPendiente } = require('../services/postEmisionPendiente');
 
+const { aplicarVerificacionPago, logVerificacionEmitida } = require('../services/pagoVerificacion');
 const { handleEmit: handlePatrimonialEmit, handleQuote: handlePatrimonialQuote } = require('./patrimonial');
 
 const router = express.Router();
@@ -298,7 +299,12 @@ router.post('/policies/emit', async (req, res) => {
       });
     }
 
-    const mergedState = withNexusMetadata(state, req.nexusMetadata);
+    const pagoCheck = await aplicarVerificacionPago(
+      withNexusMetadata(state, req.nexusMetadata),
+      { nexusMetadata: req.nexusMetadata, flujo: 'rcv' },
+    );
+    if (pagoCheck.rechazo) return res.status(pagoCheck.rechazo.status).json(pagoCheck.rechazo.body);
+    const mergedState = pagoCheck.state;
     const meta = mergedState.metadataCanal || {};
     console.log(
       `[modulo-emision/emit] metadataCanal centidad=${meta.centidad ?? '?'} citem=${meta.citem ?? '?'} cproductor=${meta.cproductor ?? 'default'} cusuario=${meta.cusuario ?? meta.cusuario_planes ?? 'default'} cgestor=${meta.cgestor ?? 'none'} jwtKeys=${Object.keys(req.nexusMetadata || {}).join(',') || 'none'}`,
@@ -309,6 +315,7 @@ router.post('/policies/emit', async (req, res) => {
       frecuencia: frecuencia || state?.rcv?.frecuencia,
       ndias: ndias ?? state?.rcv?.ndias,
     });
+    logVerificacionEmitida(pagoCheck.verificacion, result);
     await archiveExpedienteAfterEmit({
       state: mergedState,
       emission: result,
