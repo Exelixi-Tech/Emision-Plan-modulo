@@ -246,6 +246,9 @@ export interface FuneralData {
   /** Viajero: fechas del viaje (YYYY-MM-DD); definen días, plan y vigencia de la póliza. */
   viajeFdesde?: string;
   viajeFhasta?: string;
+  /** Viajero: destino del viaje (códigos maestados / maciudades, país 58); iTop R-093924. */
+  viajeEstadoDestino?: number;
+  viajeCiudadDestino?: number;
 }
 
 /** Datos del bien asegurado (producto patrimoniales). */

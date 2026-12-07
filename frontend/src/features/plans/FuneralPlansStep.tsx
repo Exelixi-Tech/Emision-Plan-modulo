@@ -15,6 +15,8 @@ import {
   type CatalogItem,
 } from '../../lib/api';
 import { getProductConfig } from '../../lib/product';
+import { SearchSelect } from '../../components/ui/SearchSelect';
+import { useCatalogs, useCiudades } from '../../hooks/useCatalogs';
 import { AnimatedCounter } from '../../components/ui/AnimatedCounter';
 import { toast } from '../../store/toastStore';
 import { AGE_OUT_OF_RANGE_MESSAGE, AGE_OUT_OF_RANGE_TITLE, isAgeOutOfRangeError } from '../../lib/personas-age';
@@ -443,6 +445,8 @@ export function FuneralPlansStep({ hidePrice = false }: { hidePrice?: boolean } 
   const planNdias = selectedPlan?.ndias != null && selectedPlan.ndias > 0
     ? selectedPlan.ndias
     : parseNdiasFromLabel(selectedPlan?.name ?? selectedPlan?.tag ?? '');
+  const catalogsDestino = useCatalogs();
+  const ciuDestino = useCiudades(funeral.viajeEstadoDestino);
   // Viajero por días: la vigencia son las fechas del viaje (no hoy + días del plan).
   const viajeroPorDias = isViajeroPorDias(apiPlans);
   // Límites de las fechas: los días que cubre algún plan del canal (lo que dice cada plan).
@@ -715,6 +719,38 @@ export function FuneralPlansStep({ hidePrice = false }: { hidePrice?: boolean } 
                   : diasTexto(viajeNdias)
               : `Salida y regreso: ${rangoDiasTexto({ min: viajeMinDias, max: viajeMaxDias })}.`}
           </p>
+          <div className="grid grid-cols-2 gap-2 mt-3">
+            <div>
+              <label className="text-[0.62rem] font-black text-slate-500 uppercase tracking-widest mb-1 block">
+                Estado de destino *
+              </label>
+              <SearchSelect
+                value={funeral.viajeEstadoDestino}
+                options={catalogsDestino.estados.map((s) => ({ value: String(s.code), label: s.label }))}
+                onChange={(code) => {
+                  setFuneral({
+                    viajeEstadoDestino: code ? Number(code) : undefined,
+                    viajeCiudadDestino: undefined,
+                  });
+                }}
+                placeholder="Seleccione estado"
+                loading={catalogsDestino.loading}
+              />
+            </div>
+            <div>
+              <label className="text-[0.62rem] font-black text-slate-500 uppercase tracking-widest mb-1 block">
+                Ciudad de destino *
+              </label>
+              <SearchSelect
+                value={funeral.viajeCiudadDestino}
+                options={ciuDestino.ciudades.map((c) => ({ value: String(c.code), label: c.label }))}
+                onChange={(code) => setFuneral({ viajeCiudadDestino: code ? Number(code) : undefined })}
+                placeholder={funeral.viajeEstadoDestino ? 'Seleccione ciudad' : 'Primero el estado'}
+                disabled={!funeral.viajeEstadoDestino}
+                loading={ciuDestino.loading}
+              />
+            </div>
+          </div>
         </div>
         ) : (
         /* Selector de plan */

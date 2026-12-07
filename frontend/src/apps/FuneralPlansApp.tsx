@@ -235,6 +235,10 @@ export default function FuneralPlansApp() {
     }
     if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
     if (!selectedPlan?.cplan) return;
+    if (/^VIAJ/i.test(String(selectedPlan.cplan)) && !(funeral.viajeEstadoDestino && funeral.viajeCiudadDestino)) {
+      toast.warning('Falta el destino del viaje', 'Indica el estado y la ciudad de destino del viaje.');
+      return;
+    }
     const incomplete = (funeral.asegurados || []).findIndex(
       (a, idx) => !isFuneralInsuredComplete(a, idx === 0),
     );

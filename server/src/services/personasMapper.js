@@ -626,7 +626,16 @@ function faltantesRegistroProveedor(payload) {
   return faltan;
 }
 
+/** Viajero: destino del viaje (códigos maestados/maciudades); solo si ambos son enteros positivos. iTop R-093924. */
+function viajeroDestinoDesdeFuneral(funeral) {
+  const estado = Number(funeral?.viajeEstadoDestino);
+  const ciudad = Number(funeral?.viajeCiudadDestino);
+  if (!Number.isInteger(estado) || estado <= 0 || !Number.isInteger(ciudad) || ciudad <= 0) return null;
+  return { estado_destino: estado, ciudad_destino: ciudad };
+}
+
 module.exports = {
+  viajeroDestinoDesdeFuneral,
   buildAseguradosForQuote,
   buildEmissionPersonRequest,
   buildValidateEmissionPersonRequest,
