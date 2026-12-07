@@ -171,7 +171,12 @@ export default function FuneralPlansApp() {
     }
     if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
     if (!selectedPlan?.cplan) return;
-    if (/^VIAJ/i.test(String(selectedPlan.cplan)) && !(funeral.viajeEstadoDestino && funeral.viajeCiudadDestino)) {
+    // Solo cuando se piden las fechas del viaje (viajero por días): ahí están los selects del destino.
+    if (
+      /^VIAJ/i.test(String(selectedPlan.cplan)) &&
+      funeral.viajeFdesde &&
+      !(funeral.viajeEstadoDestino && funeral.viajeCiudadDestino)
+    ) {
       toast.warning('Falta el destino del viaje', 'Indica el estado y la ciudad de destino del viaje.');
       return;
     }
