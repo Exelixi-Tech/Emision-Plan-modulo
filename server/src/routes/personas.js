@@ -557,6 +557,8 @@ router.post('/emision', async (req, res) => {
     if (vigencia) {
       payload.fdesde = vigencia.fdesde;
       payload.fhasta = vigencia.fhasta;
+      const destino = personasMapper.viajeroDestinoDesdeFuneral(state?.funeral);
+      if (destino) Object.assign(payload, destino);
     }
     // % de recargo/descuento por asegurado (mismo orden que funeral.asegurados; el 0 es el titular).
     if (premiumAdjust && Array.isArray(payload.asegurados)) {
