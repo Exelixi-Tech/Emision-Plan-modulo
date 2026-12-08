@@ -30,6 +30,7 @@ import {
 import { ageErrorForParentesco, isTitularOnlyPlan, maxAseguradosDelPlan, nmaxDepDelPlan } from '../../lib/funeralPlanParentescos';
 import { resolveTitularSource, syncTitularFromTomador } from '../../lib/funeral-sync';
 import { frecuenciasPersonas, getCuotasByFrecuencia, normalizeFrecuenciaCode } from '../../lib/frecuencia';
+import { aseguradosFueraPorDatos, avisoAseguradosFuera, textoParaAsegurados } from '../../lib/aseguradosFuera';
 import { FuneralInsuredsEditor } from './FuneralInsuredsEditor';
 import { shouldUseTarjetaPublicApi } from '../../lib/rcv-tarjeta-flow';
 import {
@@ -474,6 +475,13 @@ export function FuneralPlansStep({ hidePrice = false }: { hidePrice?: boolean } 
         planParentescos,
       );
     });
+  // Asegurados agregados que quedan fuera de la prima por datos incompletos (la edad fuera de rango tiene su propio error).
+  const avisoFuera = avisoAseguradosFuera(
+    aseguradosConTitular.length,
+    aseguradosListos.length,
+    aseguradosFueraPorDatos(aseguradosConTitular),
+  );
+  const paraNAseg = textoParaAsegurados(aseguradosListos.length);
   const planCode = selectedPlan?.cplan ?? '';
   const planNdias = selectedPlan?.ndias != null && selectedPlan.ndias > 0
     ? selectedPlan.ndias
@@ -965,6 +973,12 @@ export function FuneralPlansStep({ hidePrice = false }: { hidePrice?: boolean } 
             <Plane size={11} className="text-indigo-500" />
             Planes para {diasTexto(viajeNdias ?? 0)}
           </p>
+          {avisoFuera ? (
+            <p role="status" className="mb-3 text-xs font-semibold text-amber-900 bg-amber-50 px-3 py-2 rounded-md border border-amber-300 leading-relaxed">
+              <AlertTriangle size={12} strokeWidth={2.4} className="inline mr-1 -mt-0.5" />
+              {avisoFuera}
+            </p>
+          ) : null}
           <div role="radiogroup" aria-label="Planes del viaje" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {opcionesViaje.map((o, i) => {
               const sig = opcionesViajeSigs[i];
@@ -1017,6 +1031,9 @@ export function FuneralPlansStep({ hidePrice = false }: { hidePrice?: boolean } 
                       $ {montoUsd(cot.quote.mprimaext)}
                     </p>
                   )}
+                  {!hidePrice && cot?.estado === 'lista' && paraNAseg ? (
+                    <p className="text-[0.68rem] font-semibold text-slate-500">{paraNAseg}</p>
+                  ) : null}
                   <ul className="mt-3 space-y-1">
                     {coberturas.slice(0, 3).map((c) => (
                       <li key={c} className="flex items-start gap-1.5 text-[0.7rem] text-slate-700">
@@ -1063,6 +1080,12 @@ export function FuneralPlansStep({ hidePrice = false }: { hidePrice?: boolean } 
                   </p>
                 )}
                 <p className="text-xs text-slate-500 mt-1.5 leading-relaxed max-w-md">{selectedPlan.desc}</p>
+                {avisoFuera ? (
+                  <p role="status" className="mt-3 text-xs font-semibold text-amber-900 bg-amber-50 px-3 py-2 rounded-md border border-amber-300 leading-relaxed normal-case">
+                    <AlertTriangle size={12} strokeWidth={2.4} className="inline mr-1 -mt-0.5" />
+                    {avisoFuera}
+                  </p>
+                ) : null}
                 {quoteState === 'error' && (
                   <p className="mt-3 text-xs font-semibold text-rose-700 bg-rose-50 px-3 py-2 rounded-md border border-rose-200 leading-relaxed normal-case">
                     <AlertTriangle size={12} strokeWidth={2.4} className="inline mr-1 -mt-0.5" />
@@ -1094,6 +1117,7 @@ export function FuneralPlansStep({ hidePrice = false }: { hidePrice?: boolean } 
                   )}
                 </div>
                 <p className="text-[0.7rem] text-slate-500 font-semibold mt-1 uppercase">{viajeroPorDias ? '/ viaje' : '/ año'}</p>
+                {paraNAseg ? <p className="text-[0.7rem] text-slate-500 font-semibold">{paraNAseg}</p> : null}
                 {hasRealQuote && quote && quote.mprima > 0 && (
                   <p className="text-[0.65rem] font-bold text-indigo-700/80 mt-1.5 tabular-nums">
                     ≈ Bs {quote.mprima.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
