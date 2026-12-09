@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useProductConfig } from '../hooks/useProductConfig';
 import { getProductId } from '../lib/product';
 import { moduleApiBase } from '../lib/app-base';
+import ProductoCombobox from './ProductoCombobox';
 import {
   Settings2, RotateCcw, Save, CheckCircle2, AlertTriangle,
   Loader2, Plus, Trash2, ArrowLeftRight, Layers, Sparkles, Globe, Lock, Eye, EyeOff,
@@ -31,7 +32,6 @@ import {
   copiarPreguntas,
   copiarReglas,
   etiquetaRamo,
-  filtrarProductos,
   opcionesCopiar,
   opcionesProductos,
   opcionesRamos,
@@ -152,7 +152,8 @@ export function EmisionConfigPanel() {
   const [nuevoProducto, setNuevoProducto] = useState({ cproducto: '', nombre: '', ramo: '' });
   const [copiarDe, setCopiarDe] = useState('');
   const [catalogoProductos, setCatalogoProductos] = useState<ProductoCatalogo[]>([]);
-  const [busquedaProducto, setBusquedaProducto] = useState('');
+  const [cargandoProductos, setCargandoProductos] = useState(false);
+  const [errorProductos, setErrorProductos] = useState('');
   const [productoSel, setProductoSel] = useState('');
 
   // Lista de productos para el selector (solo lectura; si falla queda la escritura manual).
@@ -160,6 +161,8 @@ export function EmisionConfigPanel() {
     if (producto !== 'funerario') return;
     let cancelled = false;
     (async () => {
+      setCargandoProductos(true);
+      setErrorProductos('');
       try {
         const panelToken = new URL(window.location.href).searchParams.get('token')?.trim() || '';
         const headers: Record<string, string> = { Accept: 'application/json' };
@@ -168,9 +171,17 @@ export function EmisionConfigPanel() {
         if (panelToken) qs.set('nexus_token', panelToken);
         const res = await fetch(`${moduleApiBase()}/personas/productos-scoring?${qs}`, { headers });
         const data = await res.json().catch(() => ({}));
-        if (!cancelled) setCatalogoProductos(parseCatalogoProductos(data?.productos));
+        if (cancelled) return;
+        if (!res.ok || !Array.isArray(data?.productos)) {
+          setErrorProductos(`No se pudo cargar la lista de productos (HTTP ${res.status}). Puedes usar «Otro código…».`);
+          return;
+        }
+        setCatalogoProductos(parseCatalogoProductos(data.productos));
+        if (typeof data.aviso === 'string' && data.aviso) setErrorProductos(data.aviso);
       } catch {
-        /* sin catálogo: queda «Otro código…» */
+        if (!cancelled) setErrorProductos('No se pudo cargar la lista de productos. Puedes usar «Otro código…».');
+      } finally {
+        if (!cancelled) setCargandoProductos(false);
       }
     })();
     return () => { cancelled = true; };
@@ -394,7 +405,6 @@ export function EmisionConfigPanel() {
     setScoringRamo(r.ramo);
     setNuevoProducto({ cproducto: '', nombre: '', ramo: '' });
     setProductoSel('');
-    setBusquedaProducto('');
     setSaved(false);
   };
 
@@ -804,25 +814,16 @@ export function EmisionConfigPanel() {
                         <div className="flex flex-wrap items-end gap-2">
                           <div>
                             <label className={lbl}>Producto (código o nombre)</label>
-                            <input
+                            <ProductoCombobox
                               className={inp}
-                              style={{ width: 150, marginBottom: 4 }}
-                              placeholder="Buscar…"
-                              value={busquedaProducto}
-                              onChange={(e) => setBusquedaProducto(e.target.value)}
-                            />
-                            <select
-                              className={inp}
-                              style={{ minWidth: 300 }}
+                              opciones={opcionesProducto}
                               value={productoSel}
-                              onChange={(e) => onElegirProducto(e.target.value)}
-                            >
-                              <option value="">Elige un producto</option>
-                              {filtrarProductos(opcionesProducto, busquedaProducto).map((o) => (
-                                <option key={o.value} value={o.value}>{o.label}</option>
-                              ))}
-                              <option value={VALOR_OTRO}>Otro código…</option>
-                            </select>
+                              onChange={onElegirProducto}
+                              cargando={cargandoProductos}
+                            />
+                            {errorProductos && (
+                              <p className="mt-1 text-[11px] font-bold text-red-600" role="alert">{errorProductos}</p>
+                            )}
                           </div>
                           {productoSel === VALOR_OTRO && (
                           <div>

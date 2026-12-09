@@ -409,6 +409,7 @@ function normalizePlanRow(p, defaultRamo) {
     cramo: Number(p.cramo ?? p.CRAMO ?? defaultRamo),
     cmoneda: String(p.cmoneda ?? p.CMONEDA ?? 'USD').trim(),
     cproducto: String(p.cproducto ?? p.CPRODUCTO ?? '').trim() || undefined,
+    xproducto: String(p.xproducto ?? p.XPRODUCTO ?? '').trim() || undefined,
     coberturasAdicionales: parsePlanCoberturasAdicionales(p),
   };
 }

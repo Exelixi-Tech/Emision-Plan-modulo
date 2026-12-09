@@ -156,6 +156,8 @@ export interface ProductoCatalogo {
   cproducto: string;
   nombre: string;
   cramo?: string | number;
+  /** Ramo real del plan en el catálogo (solo para mostrar). */
+  ramoPlan?: string | number;
 }
 
 export const VALOR_TODOS = '*';
@@ -167,6 +169,8 @@ export interface OpcionProducto {
   nombre: string;
   /** Ramo donde se guarda; vacío si se asigna al agregar (= código). */
   ramo: string;
+  /** Texto del ramo para mostrar (ej. «Vida» o «ramo 18»). */
+  ramoTexto: string;
 }
 
 export function parseCatalogoProductos(raw: unknown): ProductoCatalogo[] {
@@ -175,9 +179,14 @@ export function parseCatalogoProductos(raw: unknown): ProductoCatalogo[] {
   for (const p of raw as Array<Record<string, unknown>>) {
     const cproducto = String(p?.cproducto ?? '').trim();
     if (!/^\d+$/.test(cproducto)) continue;
-    out.push({ cproducto, nombre: String(p?.nombre ?? '').trim(), cramo: p?.cramo as string | number | undefined });
+    out.push({ cproducto, nombre: String(p?.nombre ?? '').trim(), cramo: p?.cramo as string | number | undefined, ramoPlan: p?.ramoPlan as string | number | undefined });
   }
   return out;
+}
+
+/** «nombre · código · ramo»; sin nombre queda «código · ramo». */
+export function etiquetaProducto(cod: string, nombre: string, ramoTexto: string): string {
+  return [nombre, cod, ramoTexto].filter(Boolean).join(' · ');
 }
 
 /**
@@ -190,26 +199,30 @@ export function opcionesProductos(
   nombres: Record<string, string> = {},
 ): OpcionProducto[] {
   const out: OpcionProducto[] = [
-    { value: VALOR_TODOS, label: '* Todos los productos sin cuestionario propio', nombre: 'Todos los productos', ramo: productoRamo['*'] || '' },
+    { value: VALOR_TODOS, label: '* Todos los productos sin cuestionario propio', nombre: 'Todos los productos', ramo: productoRamo['*'] || '', ramoTexto: '' },
   ];
   const vistos = new Set<string>([VALOR_TODOS]);
   for (const p of catalogo) {
     if (vistos.has(p.cproducto)) continue;
     vistos.add(p.cproducto);
     const nombre = nombres[p.cproducto] || p.nombre || '';
+    const rp = String(p.ramoPlan ?? p.cramo ?? '').trim();
+    const ramoTexto = rp ? (RAMOS_FIJOS[rp] ?? `ramo ${rp}`) : '';
     const ramoFijo = p.cramo != null && String(p.cramo) in RAMOS_FIJOS ? String(p.cramo) : '';
     out.push({
       value: p.cproducto,
-      label: nombre ? `${p.cproducto} · ${nombre}` : p.cproducto,
+      label: etiquetaProducto(p.cproducto, nombre, ramoTexto),
       nombre,
       ramo: productoRamo[p.cproducto] || ramoFijo,
+      ramoTexto,
     });
   }
   for (const [cod, ramo] of Object.entries(productoRamo)) {
     if (vistos.has(cod)) continue;
     vistos.add(cod);
     const nombre = nombres[cod] || '';
-    out.push({ value: cod, label: nombre ? `${cod} · ${nombre}` : cod, nombre, ramo });
+    const ramoTexto = RAMOS_FIJOS[ramo] ?? `ramo ${ramo}`;
+    out.push({ value: cod, label: etiquetaProducto(cod, nombre, ramoTexto), nombre, ramo, ramoTexto });
   }
   return out;
 }
@@ -220,6 +233,17 @@ export function filtrarProductos(opciones: OpcionProducto[], texto: string): Opc
   const q = norm(texto.trim());
   if (!q) return opciones;
   return opciones.filter((o) => o.value === VALOR_TODOS || norm(o.label).includes(q));
+}
+
+/**
+ * Productos para el combobox: sin texto salen todos (menos «*»); con texto se filtra por nombre,
+ * código o ramo sin importar mayúsculas ni tildes. «*» y «Otro código…» los pone el componente al final.
+ */
+export function buscarProductos(opciones: OpcionProducto[], texto: string): OpcionProducto[] {
+  const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const q = norm(texto.trim());
+  const base = opciones.filter((o) => o.value !== VALOR_TODOS);
+  return q ? base.filter((o) => norm(o.label).includes(q)) : base;
 }
 
 /**

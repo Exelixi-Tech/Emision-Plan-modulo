@@ -99,7 +99,7 @@ test('listarProductosScoring: env por defecto + productos de los planes, sin dup
   const por = Object.fromEntries(lista.map((x) => [x.cproducto, x]));
   assert.deepEqual(['14', '15', '51', '57', '60', '76', '78', '79'], lista.map((x) => x.cproducto));
   assert.equal(por['51'].cramo, 51);
-  assert.equal(por['51'].nombre, 'Combinado Familiar (51)');
+  assert.equal(por['51'].nombre, 'Combinado Familiar');
   assert.equal(por['76'].cramo, 1);
   assert.equal(por['60'].cramo, 60);
   assert.equal(por['60'].nombre, 'Otro producto');
@@ -111,4 +111,60 @@ test('listarProductosScoring respeta las listas del .env', () => {
   assert.ok(lista.some((p) => p.cproducto === '77' && p.cramo === 1));
   assert.ok(lista.some((p) => p.cproducto === '80' && p.cramo === 5));
   assert.ok(!lista.some((p) => p.cproducto === 'x'));
+});
+
+test('listarProductosScoring trae el ramo real del plan (ramoPlan) para mostrarlo', () => {
+  const { listarProductosScoring } = require('../src/config/productosScoring');
+  const lista = listarProductosScoring({}, [{ cproducto: '60', cramo: 5, xproducto: 'Producto AP' }]);
+  const p = lista.find((x) => x.cproducto === '60');
+  assert.equal(p.ramoPlan, 5);
+  assert.equal(p.cramo, 60);
+  assert.equal(lista.find((x) => x.cproducto === '76').ramoPlan, 1);
+});
+
+test('construirProductosScoring: junta ramos, no se cae si uno falla y avisa', async () => {
+  const { construirProductosScoring } = require('../src/config/productosScoring');
+  const log = console.error; console.error = () => {};
+  try {
+    const parcial = await construirProductosScoring({}, async ({ cramo }) => {
+      if (cramo === 7) throw new Error('timeout');
+      return { planes: cramo === 1 ? [{ cproducto: '90', cramo: 1, xproducto: 'Vida Plus' }] : [] };
+    }, {});
+    assert.equal(parcial.success, true);
+    assert.ok(parcial.productos.some((p) => p.cproducto === '90' && p.nombre === 'Vida Plus'));
+    assert.match(parcial.aviso, /incompleta/);
+    const caido = await construirProductosScoring({}, async () => { throw new Error('401'); }, {});
+    assert.ok(caido.productos.length >= 7);
+    assert.match(caido.aviso, /No se pudo leer el catálogo/);
+    const ok = await construirProductosScoring({}, async () => ({ planes: [] }), {});
+    assert.equal(ok.aviso, undefined);
+  } finally { console.error = log; }
+});
+
+test('GET /productos-scoring responde la lista por HTTP (router real con planes simulados)', async () => {
+  const express = require('express');
+  const planesPath = require.resolve('../src/services/planesClient');
+  require(planesPath);
+  const real = require.cache[planesPath].exports.fetchPlanesV2;
+  require.cache[planesPath].exports.fetchPlanesV2 = async ({ cramo }) => ({
+    planes: cramo === 5 ? [{ cproducto: '80', cramo: 5, xproducto: 'AP Total' }] : [],
+  });
+  const rutaPersonas = require.resolve('../src/routes/personas');
+  delete require.cache[rutaPersonas];
+  const router = require('../src/routes/personas');
+  const app = express();
+  app.use('/api/personas', router);
+  const srv = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+  try {
+    const res = await fetch(`http://127.0.0.1:${srv.address().port}/api/personas/productos-scoring`);
+    const body = await res.json();
+    assert.equal(res.status, 200);
+    assert.equal(body.success, true);
+    assert.ok(body.productos.some((p) => p.cproducto === '80' && p.nombre === 'AP Total' && p.ramoPlan === 5));
+    assert.ok(body.productos.some((p) => p.cproducto === '76'));
+  } finally {
+    srv.close();
+    require.cache[planesPath].exports.fetchPlanesV2 = real;
+    delete require.cache[rutaPersonas];
+  }
 });
