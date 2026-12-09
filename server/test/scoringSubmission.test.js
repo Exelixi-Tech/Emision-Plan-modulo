@@ -172,3 +172,12 @@ test('rangos del panel desactivados: todo cuestionario respondido va a mesa (igu
   assert.equal(r.json.verdict, 'referred');
   assert.equal(calls.create.length, 1);
 });
+
+test('reintento de la misma sesión+plan no crea una segunda solicitud en Nexus', async () => {
+  const { app, calls } = montar({ rules: { rangesEnabled: false } });
+  const body = base({ fuma: false, otra: false, terminos: true });
+  const a = await post(app, body);
+  const b = await post(app, body);
+  assert.equal(a.json.verdict, b.json.verdict);
+  assert.equal(calls.create.length, 1);
+});

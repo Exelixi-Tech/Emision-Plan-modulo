@@ -1292,16 +1292,18 @@ export interface SubmitScoringPayload {
 /** Semáforo + bloqueo + mesa técnica para RCV / cotización RCV / patrimoniales. Lanza `ErrorScoring`. */
 export async function submitScoringFlujo(payload: SubmitScoringPayload, opts?: { timeoutMs?: number }) {
   try {
-    const { data } = await api.post('/scoring/submissions', payload, { timeout: opts?.timeoutMs ?? 30000 });
+    const { data } = await api.post('/scoring/submissions', payload, { timeout: opts?.timeoutMs ?? 90000 });
     return data as import('./cuestionario-optin').RespuestaScoring;
   } catch (err) {
     const axErr = err as AxiosError<{ code?: string; message?: string }>;
     const res = axErr.response;
+    const isTimeout = axErr.code === 'ECONNABORTED' || axErr.code === 'ETIMEDOUT';
     throw {
       status: res?.status,
       code: res?.data?.code,
       message: res?.data?.message,
-      sinRespuesta: !res,
+      sinRespuesta: !res && !isTimeout,
+      timeout: !res && isTimeout,
     } satisfies import('./cuestionario-optin').ErrorScoring;
   }
 }

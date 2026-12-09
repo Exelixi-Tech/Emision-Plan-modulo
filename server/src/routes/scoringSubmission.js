@@ -20,6 +20,25 @@ const {
   flujoValido, cproductoNumerico, insuredsDelCuestionario, armarInsureds,
 } = require('../lib/scoringFlujos');
 
+/**
+ * Idempotencia por sesión+plan: si el cliente corta por timeout y reintenta mientras el servidor aún trabaja (o
+ * ya terminó), se reutiliza la misma solicitud en vez de crear otra y avisar dos veces a los revisores.
+ */
+function crearUnaVezFactory() {
+  const solicitudes = new Map();
+  return function crearUnaVez(clave, crear) {
+  const previa = solicitudes.get(clave);
+  if (previa) return previa.promesa;
+  const promesa = Promise.resolve().then(crear);
+  solicitudes.set(clave, { promesa });
+  promesa.then(
+    () => { setTimeout(() => solicitudes.delete(clave), 15 * 60 * 1000).unref?.(); },
+    () => solicitudes.delete(clave),
+  );
+  return promesa;
+  };
+}
+
 function pickTomadorNombre(t) {
   if (!t || typeof t !== 'object') return '';
   const n = [t.nombre, t.apellido].filter(Boolean).join(' ').trim();
@@ -43,6 +62,7 @@ const resumen = (scoring) => scoring.perInsured?.map((p) => ({
 
 /** @param {{ resolveQuestionsForPlan?: Function, createFuneralSubmission?: Function, upsertHealthAnswers?: Function }} [deps] */
 function createScoringSubmissionRouter(deps = {}) {
+  const crearUnaVez = crearUnaVezFactory();
   const resolveQuestionsForPlan = deps.resolveQuestionsForPlan || resolveQuestionsDefault;
   const createFuneralSubmission = deps.createFuneralSubmission || createDefault;
   const upsertHealthAnswers = deps.upsertHealthAnswers || upsertDefault;
@@ -137,7 +157,7 @@ function createScoringSubmissionRouter(deps = {}) {
       const healthByInsured = (scoring.perInsured || []).map((p) => ({
         key: p.key, label: p.label, total: p.scoring.total, verdict: p.scoring.verdict,
       }));
-      const submission = await createFuneralSubmission({
+      const submission = await crearUnaVez(`${empresaId}:${sessionId}:${cplan}`, () => createFuneralSubmission({
         empresaId,
         sessionId,
         canal,
@@ -174,7 +194,7 @@ function createScoringSubmissionRouter(deps = {}) {
         verdict,
         reviewerEmails: rules.reviewerEmails,
         notifyReviewers: true,
-      });
+      }));
 
       return res.status(201).json({
         success: true,

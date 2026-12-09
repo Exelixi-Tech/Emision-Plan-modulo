@@ -135,7 +135,9 @@ test('scoring amarillo/rojo: no avanza y deja el candado de mesa técnica', asyn
 
 test('scoring 422 HEALTH_BLOCKED / 409: bloquea sin candado', async () => {
   const r = await resolverScoring(async () => { throw { status: 422, code: 'HEALTH_BLOCKED', message: 'No continúa' }; });
-  assert.deepEqual(r, { accion: 'bloquear', mensaje: 'No continúa' });
+  assert.equal(r.accion, 'bloquear');
+  assert.equal(r.mensaje, 'No continúa');
+  assert.equal(r.lock.verdict, 'blocked'); // candado de sesión: no se reabre el modal
   const c = await resolverScoring(async () => { throw { status: 409, code: 'FUNERAL_SUBMISSION_EXISTS' }; });
   assert.equal(c.accion, 'bloquear');
 });
@@ -143,6 +145,11 @@ test('scoring 422 HEALTH_BLOCKED / 409: bloquea sin candado', async () => {
 test('scoring fail-open: sin respuesta de red o ruta inexistente sigue el flujo', async () => {
   assert.equal((await resolverScoring(async () => { throw { sinRespuesta: true }; })).accion, 'continuar');
   assert.equal((await resolverScoring(async () => { throw { status: 404 }; })).accion, 'continuar');
+});
+
+test('scoring timeout del cliente: reintentar, nunca seguir (el servidor pudo registrar)', async () => {
+  const r = await resolverScoring(async () => { throw { timeout: true }; });
+  assert.equal(r.accion, 'reintentar');
 });
 
 test('scoring error del servidor al registrar: no avanza, permite reintentar', async () => {
