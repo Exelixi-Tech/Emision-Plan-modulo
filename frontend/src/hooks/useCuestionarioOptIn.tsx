@@ -1,15 +1,31 @@
 import { createElement, useEffect, useRef, useState, type ReactNode } from 'react';
 import { FuneralHealthModal } from '../features/plans/FuneralHealthModal';
 import { useWizardStore } from '../store/wizardStore';
-import { fetchFuneralHealthQuestions, saveFuneralHealthAnswers, type HealthQuestion } from '../lib/api';
+import { fetchFuneralHealthQuestions, saveFuneralHealthAnswers, submitScoringFlujo, type HealthQuestion } from '../lib/api';
+import { toast } from '../store/toastStore';
 import { FREC_LABELS, getSessionId } from '../lib/personas-health';
 import {
   consultarCuestionario,
   estadoCuestionario,
   cproductoConsultable,
   cuestionarioExtra,
+  extraConScoring,
   insuredsParaCuestionario,
+  resolverScoring,
+  MENSAJE_MESA,
+  type FlujoScoring,
 } from '../lib/cuestionario-optin';
+
+
+
+function leerLockSesion() {
+  try {
+    const raw = sessionStorage.getItem(`emision_funeral_submission:${getSessionId()}`);
+    return raw ? (JSON.parse(raw) as { id: string; sessionId: string; verdict: string; message?: string }) : null;
+  } catch {
+    return null;
+  }
+}
 
 export type ContinuarConExtra = (extra?: Record<string, unknown>) => void | Promise<void>;
 
@@ -20,16 +36,19 @@ interface Opts {
   /** false = el flujo no usa cuestionario (cotizador, tarjeta pública, Exélixi…). */
   enabled: boolean;
   frecuencia?: string;
+  /** Flujo para el semáforo/bloqueo/mesa técnica del servidor al confirmar el cuestionario. */
+  flujo: FlujoScoring;
 }
 
 /**
  * Cuestionario opt-in para RCV / cotización RCV / patrimoniales. Se consulta en silencio al elegir plan;
  * si el producto no está configurado en el panel (o la consulta falla o tarda), `gate` llama directo a
  * `continuar()` y el flujo queda igual que siempre. Si está configurado, abre el modal y al confirmar
- * guarda las respuestas y llama a `continuar({ cuestionario })`. Nunca muestra ni insinúa la prima.
+ * guarda las respuestas, las evalúa en el servidor (semáforo, bloqueo, mesa técnica) y, si
+ * puede seguir, llama a `continuar({ cuestionario })`. Nunca muestra ni insinúa la prima.
  */
-export function useCuestionarioOptIn({ cplan, cproducto, cramo, enabled, frecuencia }: Opts) {
-  const { selectedPlan, tomador, asegurado, sameInsured } = useWizardStore();
+export function useCuestionarioOptIn({ cplan, cproducto, cramo, enabled, frecuencia, flujo }: Opts) {
+  const { selectedPlan, tomador, asegurado, sameInsured, funeralSubmission, setFuneralSubmission } = useWizardStore();
   const activo = enabled && Boolean(cplan) && cproductoConsultable(cproducto);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -63,6 +82,12 @@ export function useCuestionarioOptIn({ cplan, cproducto, cramo, enabled, frecuen
       : consulta;
     if (!enabled || !c.cplan || !cproductoConsultable(c.cproducto)) return continuar();
     if (enCurso.current) return; // reentrada mientras se espera la consulta: se ignora
+    // Solicitud ya enviada a mesa técnica en esta sesión (amarillo/rojo): no se avanza ni se responde de nuevo.
+    const lock = funeralSubmission ?? leerLockSesion();
+    if (lock && lock.verdict !== 'emit' && lock.sessionId === getSessionId()) {
+      toast.warning('Solicitud en revisión', lock.message || MENSAJE_MESA, 9000);
+      return;
+    }
     let qs: HealthQuestion[];
     const st = estadoCuestionario(c);
     if (st.estado === 'listo') {
@@ -105,9 +130,56 @@ export function useCuestionarioOptIn({ cplan, cproducto, cramo, enabled, frecuen
         // El guardado local no bloquea: las respuestas viajan igual en el estado del flujo.
         console.warn('[cuestionario-optin] no se pudieron guardar las respuestas; se continúa', err);
       }
+      const st = useWizardStore.getState();
+      const sessionId = getSessionId();
+      const resultado = await resolverScoring(() => submitScoringFlujo({
+        flujo,
+        sessionId,
+        cplan: consulta.cplan,
+        cproducto: consulta.cproducto,
+        cramo: consulta.cramo ?? cramo,
+        tomador: st.tomador as unknown as Record<string, unknown>,
+        asegurado: st.asegurado as unknown as Record<string, unknown> | null,
+        sameInsured: st.sameInsured,
+        selectedPlan: st.selectedPlan as unknown as Record<string, unknown> | null,
+        quote: st.quote as unknown as Record<string, unknown> | null,
+        ...(flujo === 'patrimoniales'
+          ? { patrimoniales: st.patrimoniales as unknown as Record<string, unknown> }
+          : { vehicle: st.vehicle as unknown as Record<string, unknown> }),
+        rcv: st.rcv as unknown as Record<string, unknown> | null,
+        metadataCanal: st.metadataCanal as unknown as Record<string, unknown> | null,
+        answers: { byInsured },
+        priorSubmission: st.funeralSubmission
+          ? { id: st.funeralSubmission.id, sessionId: st.funeralSubmission.sessionId, verdict: st.funeralSubmission.verdict }
+          : null,
+      }));
+      if (resultado.accion !== 'continuar') {
+        setOpen(false);
+        continuarRef.current = null;
+        if (resultado.accion === 'reintentar') {
+          // El modal sigue cerrado pero el flujo no avanza: al pulsar Continuar se vuelve a abrir.
+          toast.error('No pudimos registrar tu solicitud', resultado.mensaje, 9000);
+          return;
+        }
+        if (resultado.lock) {
+          const lock = {
+            ...resultado.lock, sessionId, cplan: consulta.cplan, message: resultado.mensaje,
+            createdAt: new Date().toISOString(),
+          };
+          setFuneralSubmission(lock);
+          try { sessionStorage.setItem(`emision_funeral_submission:${sessionId}`, JSON.stringify(lock)); } catch { /* ignore */ }
+          try { await window.__bridge?.save?.(); } catch { /* ignore */ }
+        }
+        toast.warning(resultado.lock ? 'Solicitud enviada' : 'Cuestionario', resultado.mensaje, 9000);
+        return;
+      }
       setOpen(false);
       continuarRef.current = null;
-      await continuar(cuestionarioExtra(consulta, byInsured));
+      await continuar(extraConScoring(
+        cuestionarioExtra(consulta, byInsured), flujo,
+        { rcv: st.rcv as unknown as Record<string, unknown>, metadataCanal: st.metadataCanal as unknown as Record<string, unknown> },
+        resultado.submissionId,
+      ));
     } finally {
       setSaving(false);
     }

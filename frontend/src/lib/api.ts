@@ -1269,3 +1269,39 @@ export async function registerPolicyProveedor(
 
 
 
+
+export interface SubmitScoringPayload {
+  flujo: 'rcv' | 'rcv-cotizacion' | 'patrimoniales';
+  sessionId: string;
+  cplan: string;
+  cproducto: string;
+  cramo?: number;
+  tomador: Record<string, unknown>;
+  asegurado?: Record<string, unknown> | null;
+  sameInsured?: boolean;
+  selectedPlan?: Record<string, unknown> | null;
+  quote?: Record<string, unknown> | null;
+  vehicle?: Record<string, unknown> | null;
+  rcv?: Record<string, unknown> | null;
+  patrimoniales?: Record<string, unknown> | null;
+  metadataCanal?: Record<string, unknown> | null;
+  answers: { byInsured: Record<string, Record<string, unknown>> };
+  priorSubmission?: { id: string; sessionId: string; verdict: string } | null;
+}
+
+/** Semáforo + bloqueo + mesa técnica para RCV / cotización RCV / patrimoniales. Lanza `ErrorScoring`. */
+export async function submitScoringFlujo(payload: SubmitScoringPayload, opts?: { timeoutMs?: number }) {
+  try {
+    const { data } = await api.post('/scoring/submissions', payload, { timeout: opts?.timeoutMs ?? 30000 });
+    return data as import('./cuestionario-optin').RespuestaScoring;
+  } catch (err) {
+    const axErr = err as AxiosError<{ code?: string; message?: string }>;
+    const res = axErr.response;
+    throw {
+      status: res?.status,
+      code: res?.data?.code,
+      message: res?.data?.message,
+      sinRespuesta: !res,
+    } satisfies import('./cuestionario-optin').ErrorScoring;
+  }
+}

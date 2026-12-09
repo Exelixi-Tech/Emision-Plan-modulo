@@ -111,3 +111,52 @@ test('estadoCuestionario: ninguno, pendiente, listo y fallo vencido sin esperar 
   assert.equal(estadoCuestionario({ cplan: '8', cproducto: '24' }, { now: () => 1000 }).estado, 'listo');
   assert.equal(estadoCuestionario({ cplan: '8', cproducto: '24' }, { now: () => 60_000 }).estado, 'ninguno');
 });
+
+import { resolverScoring, extraConScoring, MENSAJE_MESA } from './cuestionario-optin.ts';
+
+test('scoring verde o sin cuestionario: continúa', async () => {
+  assert.deepEqual(await resolverScoring(async () => ({ verdict: 'emit' })), { accion: 'continuar', submissionId: undefined });
+  assert.equal((await resolverScoring(async () => ({ sinCuestionario: true, verdict: 'emit' }))).accion, 'continuar');
+});
+
+test('scoring amarillo/rojo: no avanza y deja el candado de mesa técnica', async () => {
+  const r = await resolverScoring(async () => ({
+    verdict: 'referred', submission: { id: 's1' }, scoring: { total: 30, verdictMessage: 'Comunicarse con el corredor de seguro' },
+  }));
+  assert.equal(r.accion, 'bloquear');
+  if (r.accion === 'bloquear') {
+    assert.equal(r.lock?.id, 's1');
+    assert.equal(r.lock?.verdict, 'referred');
+    assert.doesNotMatch(r.mensaje, /prima|recargo/i);
+  }
+  const sinMsg = await resolverScoring(async () => ({ verdict: 'reject', submission: { id: 's2' } }));
+  assert.equal(sinMsg.accion === 'bloquear' && sinMsg.mensaje, MENSAJE_MESA);
+});
+
+test('scoring 422 HEALTH_BLOCKED / 409: bloquea sin candado', async () => {
+  const r = await resolverScoring(async () => { throw { status: 422, code: 'HEALTH_BLOCKED', message: 'No continúa' }; });
+  assert.deepEqual(r, { accion: 'bloquear', mensaje: 'No continúa' });
+  const c = await resolverScoring(async () => { throw { status: 409, code: 'FUNERAL_SUBMISSION_EXISTS' }; });
+  assert.equal(c.accion, 'bloquear');
+});
+
+test('scoring fail-open: sin respuesta de red o ruta inexistente sigue el flujo', async () => {
+  assert.equal((await resolverScoring(async () => { throw { sinRespuesta: true }; })).accion, 'continuar');
+  assert.equal((await resolverScoring(async () => { throw { status: 404 }; })).accion, 'continuar');
+});
+
+test('scoring error del servidor al registrar: no avanza, permite reintentar', async () => {
+  const r = await resolverScoring(async () => { throw { status: 500, code: 'NEXUS_DOWN', message: 'x' }; });
+  assert.equal(r.accion, 'reintentar');
+});
+
+test('extra a Pagos: cuestionario dentro de rcv (RCV/patrimoniales) y submissionId en metadataCanal', () => {
+  const base = { cuestionario: { completado: true } };
+  const e = extraConScoring(base, 'rcv', { rcv: { frecuencia: 'A' }, metadataCanal: { canal: 'x' } }, 'sub1');
+  assert.deepEqual(e.rcv, { frecuencia: 'A', cuestionario: { completado: true } });
+  assert.deepEqual(e.metadataCanal, { canal: 'x', funeralSubmissionId: 'sub1' });
+  const cot = extraConScoring(base, 'rcv-cotizacion', { rcv: { a: 1 } });
+  assert.equal(cot.rcv, undefined);
+  assert.equal(cot.metadataCanal, undefined);
+  assert.deepEqual(cot.cuestionario, { completado: true });
+});
