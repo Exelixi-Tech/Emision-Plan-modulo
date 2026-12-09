@@ -27,6 +27,7 @@ export default function PatrimonialPlansApp() {
     cproducto: selectedPlan?.cproducto || resolveSsoCproducto(),
     cramo: selectedPlan?.cramo ?? getProductConfig().cramo,
     enabled: !cotizador,
+    flujo: 'patrimoniales',
     frecuencia: useWizardStore.getState().rcv?.frecuencia,
   });
 

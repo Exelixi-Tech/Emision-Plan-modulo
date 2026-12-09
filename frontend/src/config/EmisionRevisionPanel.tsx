@@ -1075,6 +1075,13 @@ export function EmisionRevisionPanel() {
   }
 
   async function approve(id: string) {
+    // RCV / patrimoniales: Nexus arma el link de pago como funerario, así que aprobar desde aquí daría un
+    // cobro equivocado. Hasta ajustar Nexus (funeral-checkout-patch) solo se permite rechazar.
+    const producto = String(selected?.id === id ? (selected?.snapshot as { product?: string } | undefined)?.product ?? '' : '');
+    if (producto && producto !== 'funerario' && ['rcv', 'rcv-cotizacion', 'patrimoniales'].includes(producto)) {
+      setError('Las solicitudes de RCV y patrimoniales aún no se pueden aprobar desde este panel (el enlace de pago de Nexus es solo de personas). Contacta a TI.');
+      return;
+    }
     setActing(true);
     try {
       const res = await fetch(`${NEXUS_URL}/api/funeral-submissions/${id}/approve`, {

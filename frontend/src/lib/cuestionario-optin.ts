@@ -134,3 +134,86 @@ export function cuestionarioExtra(
     },
   };
 }
+
+/* ───────────── Scoring (semáforo, bloqueo y mesa técnica) al confirmar el cuestionario ───────────── */
+
+export type FlujoScoring = 'rcv' | 'rcv-cotizacion' | 'patrimoniales';
+
+export interface RespuestaScoring {
+  verdict?: string;
+  sinCuestionario?: boolean;
+  submission?: { id: string; estado?: string; scoreTotal?: number } | null;
+  scoring?: { total?: number; verdict?: string; verdictMessage?: string };
+  message?: string;
+}
+
+/** Error normalizado del POST /scoring/submissions (sin depender de axios). */
+export interface ErrorScoring {
+  status?: number;
+  code?: string;
+  message?: string;
+  /** Sin respuesta del servidor (red, timeout). */
+  sinRespuesta?: boolean;
+}
+
+export type ResultadoScoring =
+  | { accion: 'continuar'; submissionId?: string }
+  /** Amarillo/rojo/rechazo: no avanza. `lock` = solicitud en mesa técnica (bloquea el resto de la sesión). */
+  | { accion: 'bloquear'; mensaje: string; lock?: { id: string; verdict: string; scoreTotal: number } }
+  /** El servidor respondió con un error al registrar: no avanza, pero el cliente puede reintentar. */
+  | { accion: 'reintentar'; mensaje: string };
+
+export const MENSAJE_MESA = 'Un técnico revisará tu solicitud antes de continuar.';
+
+/**
+ * Decide qué hace el flujo tras evaluar el cuestionario. Fail-open: sin respuesta del servidor (red, timeout)
+ * o con un servidor que aún no tiene la ruta (404) el flujo sigue como si no hubiera cuestionario.
+ * Los textos nunca mencionan la prima.
+ */
+export async function resolverScoring(enviar: () => Promise<RespuestaScoring>): Promise<ResultadoScoring> {
+  try {
+    const r = await enviar();
+    const verdict = r.verdict ?? r.scoring?.verdict;
+    if (r.sinCuestionario || !verdict || verdict === 'emit') {
+      return { accion: 'continuar', submissionId: r.submission?.id };
+    }
+    return {
+      accion: 'bloquear',
+      mensaje: r.scoring?.verdictMessage || r.message || MENSAJE_MESA,
+      ...(r.submission?.id
+        ? { lock: { id: r.submission.id, verdict, scoreTotal: Number(r.scoring?.total ?? r.submission.scoreTotal ?? 0) } }
+        : {}),
+    };
+  } catch (e) {
+    const err = e as ErrorScoring;
+    if (err.sinRespuesta || err.status === 404 || err.status === undefined) {
+      console.warn('[cuestionario-optin] scoring sin respuesta; el flujo sigue', e);
+      return { accion: 'continuar' };
+    }
+    if (err.code === 'HEALTH_BLOCKED') {
+      return { accion: 'bloquear', mensaje: err.message || 'Según tus respuestas, la solicitud no puede continuar en línea.' };
+    }
+    if (err.code === 'FUNERAL_SUBMISSION_EXISTS') {
+      return { accion: 'bloquear', mensaje: err.message || MENSAJE_MESA };
+    }
+    return { accion: 'reintentar', mensaje: err.message || 'No pudimos registrar tu solicitud. Intenta de nuevo.' };
+  }
+}
+
+/**
+ * Parche que viaja a Pagos/emisión. Pagos solo deja pasar `rcv` y `metadataCanal` (lista blanca), por eso en
+ * RCV y patrimoniales el cuestionario va también dentro de `rcv`. La cotización RCV no lo necesita.
+ */
+export function extraConScoring(
+  base: Record<string, unknown>,
+  flujo: FlujoScoring,
+  estado: { rcv?: Record<string, unknown> | null; metadataCanal?: Record<string, unknown> | null },
+  submissionId?: string,
+): Record<string, unknown> {
+  const extra: Record<string, unknown> = { ...base };
+  if (flujo !== 'rcv-cotizacion') {
+    extra.rcv = { ...(estado.rcv ?? {}), cuestionario: base.cuestionario };
+  }
+  if (submissionId) extra.metadataCanal = { ...(estado.metadataCanal ?? {}), funeralSubmissionId: submissionId };
+  return extra;
+}

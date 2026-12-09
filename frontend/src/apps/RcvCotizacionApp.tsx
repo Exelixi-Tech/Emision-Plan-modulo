@@ -226,7 +226,7 @@ export default function RcvCotizacionApp() {
   // true: se muestra "Datos faltantes" (Formulario no dejó todo lo que la emisión necesita).
   const [conDatos, setConDatos] = useState(true);
   // El plan se conoce al preparar el pago: la consulta se hace ahí (ver irAPagar), sin prefetch.
-  const cuestionario = useCuestionarioOptIn({ cproducto: resolveSsoCproducto(), enabled: true, frecuencia });
+  const cuestionario = useCuestionarioOptIn({ cproducto: resolveSsoCproducto(), enabled: true, frecuencia, flujo: 'rcv-cotizacion' });
 
   useEffect(() => {
     let cancelled = false;

@@ -10,6 +10,7 @@
 const express = require('express');
 const patrimonialClient = require('../services/patrimonialClient');
 const { mapWizardToGeneralRisksEmitDto } = require('../services/patrimonialMapper');
+const { recargoPctDelEstado } = require('../lib/scoringFlujos');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
 const { recordFuneralEmissionFlexible } = require('../services/nexusFuneralSubmission');
 const { archiveExpedienteAfterEmit } = require('../services/expedienteArchive');
@@ -224,7 +225,9 @@ async function handleQuote(req, res) {
     : (body.ncuota != null ? Number(body.ncuota) : (body.state?.cuotas != null ? Number(body.state.cuotas) : 1));
 
   const pdescuento = Number(body.pdescuento ?? 0);
-  const precargo = Number(body.precargo ?? 0);
+  // Cuestionario de scoring: solo con SCORING_RECARGO_NO_PERSONAS=true y estado con cuestionario completado.
+  const precargoCuestionario = body.precargo == null && body.state ? await recargoPctDelEstado(body.state) : 0;
+  const precargo = Number(body.precargo ?? 0) + precargoCuestionario;
 
   if (!cplan) {
     return res.status(400).json({
@@ -385,7 +388,8 @@ async function handleEmit(req, res) {
       cuotas,
       ifrecuencia,
       pdescuento: 0,
-      precargo: 0,
+      // Con la bandera apagada (por defecto) es 0, igual que siempre.
+      precargo: await recargoPctDelEstado(state),
       ...canalCotizacion,
     });
 

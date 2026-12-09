@@ -24,6 +24,7 @@ const funeralHealthRoutes = require('./routes/funeralHealth');
 const funeralSubmissionRoutes = require('./routes/funeralSubmission');
 const patrimonialRoutes = require('./routes/patrimonial');
 const patrimonialSubmissionRoutes = require('./routes/patrimonialSubmission');
+const scoringSubmissionRoutes = require('./routes/scoringSubmission');
 const rcvCotizacionRoutes = require('./routes/rcvCotizacion');
 const paymentLinksRoutes = require('./routes/paymentLinks');
 const nexusAuth      = require('./middleware/nexusAuth');
@@ -68,6 +69,8 @@ app.use('/api/funeral', nexusAuth, funeralHealthRoutes);
 app.use('/api/funeral', nexusAuth, funeralSubmissionRoutes);
 app.use('/api/patrimonial', nexusAuth, patrimonialRoutes);
 app.use('/api/patrimonial', nexusAuth, patrimonialSubmissionRoutes);
+// Scoring del cuestionario en RCV / cotización RCV / patrimoniales (solo productos configurados en el panel)
+app.use('/api/scoring', nexusAuth, scoringSubmissionRoutes);
 // Emisión genérica Exélixi (product-builder → nest-api product-emission)
 app.use('/api/exelixi', nexusAuth, exelixiRoutes);
 // Emitir RCV desde cotización de SysIP (cotizacionID en la metadata del token).

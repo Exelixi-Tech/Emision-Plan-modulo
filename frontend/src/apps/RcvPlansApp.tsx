@@ -41,6 +41,7 @@ export default function RcvPlansApp() {
     cproducto: selectedPlan?.cproducto || resolveSsoCproducto(),
     cramo: selectedPlan?.cramo ?? getProductConfig().cramo,
     enabled: !cotizador && !tarjetaAuto && !shouldUseTarjetaPublicApi(),
+    flujo: 'rcv',
     frecuencia: useWizardStore.getState().rcv?.frecuencia,
   });
 

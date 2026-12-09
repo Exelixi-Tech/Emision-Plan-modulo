@@ -14,6 +14,7 @@
  *      el log permite al operador escalar a La Mundial con la placa).
  */
 const axios = require('axios');
+const { recargoHabilitado, recargoPctDelEstado } = require('../lib/scoringFlujos');
 const {
   getCotizacionViaNestApi,
   calculatePlanCoberturasViaNestApi,
@@ -198,6 +199,21 @@ class PolicyError extends Error {
 }
 
 /**
+ * Cuestionario de scoring (bandera SCORING_RECARGO_NO_PERSONAS, apagada por defecto): suma el recargo de las
+ * respuestas al `precargorcv` del vehículo (único recargo que acepta el SP de RCV; ver documentación).
+ * Sin bandera, sin cuestionario completado o sin recargo configurado devuelve el mismo `state`.
+ */
+async function conRecargoCuestionario(state) {
+  if (!recargoHabilitado()) return state;
+  const v = state?.vehicle || {};
+  if (v._cuestionarioRecargoPct != null) return state; // ya aplicado (quoteAndEmit -> quote)
+  const pct = await recargoPctDelEstado(state, { entero: true });
+  if (!pct) return state;
+  const base = Number(v.precargorcv) > 0 ? Number(v.precargorcv) : 0;
+  return { ...state, vehicle: { ...v, precargorcv: Math.min(base + pct, 99), _cuestionarioRecargoPct: pct } };
+}
+
+/**
  * Cotiza la prima del vehiculo. Retorna { mprima, mprimaext, ptasa, metadata }.
  */
 async function quote(state, overrides = {}) {
@@ -210,6 +226,7 @@ async function quote(state, overrides = {}) {
     };
   }
 
+  state = await conRecargoCuestionario(state);
   const v = state.vehicle || {};
   let enrichedState = state;
   const fano = parseInt(String(v.año || v.ano || ''), 10);
@@ -424,6 +441,7 @@ async function quoteAndEmit(state, overrides = {}) {
     };
   }
 
+  state = await conRecargoCuestionario(state);
   // 1) Cotizar
   const emitOverrides = await resolveEmitOverrides(state, overrides);
   const quoteResult = await quote(state, emitOverrides);
