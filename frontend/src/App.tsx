@@ -92,8 +92,12 @@ function useProductoListo(): boolean {
 
 export default function App() {
   useSessionTokenDelegation();
-  // Suscripción reactiva: si cproducto/cramo llegan después del primer render (p. ej. session_token), re-evalúa el flujo.
-  useWizardStore((s) => s.metadataCanal);
+  // Suscripción granular (primitivo): solo re-renderiza App si cambian cproducto o cramo en metadataCanal,
+  // evitando re-renderizar todo el árbol cuando cambian otros campos (ej. funeralSubmissionId, cproductor).
+  useWizardStore((s) => {
+    const meta = s.metadataCanal as Record<string, unknown> | null | undefined;
+    return `${String(meta?.cproducto ?? '').trim()}|${String(meta?.cramo ?? '').trim()}`;
+  });
   const productoListo = useProductoListo();
   if (!productoListo) return null;
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('devflow')) return <DevApp />;

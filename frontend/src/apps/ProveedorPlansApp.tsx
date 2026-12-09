@@ -17,13 +17,18 @@ import {
   getSessionId,
   insuredKey,
   insuredLabel,
-  mapHealthToFuneral,
-  planConProveedor,
   proveedorHealthPatch,
   proveedorQuestionnaireRequest,
 } from '../lib/personas-health';
+import {
+  executeProveedorHealthConfirm,
+  loadInitialProveedorQuestions,
+  resolveProveedorContinue,
+  shouldHideProveedorPrice,
+  type QuestionsLoadStatus,
+} from './proveedorPlansFlow';
 import { EmissionPlanShell } from './EmissionPlanShell';
-import { CheckCircle, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle, RefreshCw, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import type { Plan } from '../types';
 
@@ -61,6 +66,9 @@ export default function ProveedorPlansApp() {
   const [healthQuestions, setHealthQuestions] = useState<HealthQuestion[]>([]);
   /** Plan al que corresponden `healthQuestions` ('' = sin consultar). */
   const [questionsPlan, setQuestionsPlan] = useState('');
+  const [questionsStatus, setQuestionsStatus] = useState<QuestionsLoadStatus>('idle');
+  const [questionsError, setQuestionsError] = useState<string | null>(null);
+  const [questionsRetryTick, setQuestionsRetryTick] = useState(0);
   const [loadingQuestions, setLoadingQuestions] = useState(false);
   const [savingHealth, setSavingHealth] = useState(false);
   const [pendingSubmission, setPendingSubmission] = useState<{
@@ -96,27 +104,47 @@ export default function ProveedorPlansApp() {
 
   // ¿El producto tiene preguntas para este plan? Sin preguntas el cuestionario se da por resuelto
   // (comportamiento de siempre). Con preguntas queda pendiente hasta responderlas al confirmar.
+  // Si la carga falla, se muestra un aviso explícito con opción de reintento y NO se oculta la prima en silencio.
   useEffect(() => {
     const cplan = selectedPlan?.cplan;
-    if (!cplan) return;
+    if (!cplan) {
+      setHealthQuestions([]);
+      setQuestionsPlan('');
+      setQuestionsStatus('idle');
+      setQuestionsError(null);
+      return;
+    }
     let cancelled = false;
-    fetchFuneralHealthQuestions(cplan, questionnaire.cramo, questionnaire.cproducto)
-      .then((qs) => {
-        if (cancelled) return;
-        setHealthQuestions(qs);
-        setQuestionsPlan(cplan);
-        if (qs.length === 0) setFuneral(proveedorHealthPatch(false));
-      })
-      // Se vuelve a intentar al confirmar.
-      .catch(() => { if (!cancelled) setQuestionsPlan(''); });
+    setQuestionsStatus('loading');
+    setQuestionsError(null);
+    void loadInitialProveedorQuestions({
+      cplan,
+      cramo: questionnaire.cramo,
+      cproducto: questionnaire.cproducto,
+      fetchQuestions: fetchFuneralHealthQuestions,
+    }).then((result) => {
+      if (cancelled) return;
+      setHealthQuestions(result.questions);
+      setQuestionsPlan(result.questionsPlan);
+      setQuestionsStatus(result.status);
+      setQuestionsError(result.errorMessage);
+      if (result.status === 'ready' && result.questions.length === 0) {
+        setFuneral(proveedorHealthPatch(false));
+      } else if (result.status === 'error' && result.errorMessage) {
+        toast.warning('No se pudo verificar el cuestionario', result.errorMessage, 6000);
+      }
+    });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPlan?.cplan, questionnaire.cramo, questionnaire.cproducto]);
+  }, [selectedPlan?.cplan, questionnaire.cramo, questionnaire.cproducto, questionsRetryTick]);
 
-  const questionsKnown = Boolean(selectedPlan?.cplan) && questionsPlan === selectedPlan?.cplan;
-  const planHasQuestions = questionsKnown ? healthQuestions.length > 0 : null;
-  // Como personas: con cuestionario (o sin poder confirmarlo) no se muestra la prima; se ve al pagar.
-  const hidePrice = Boolean(selectedPlan) && planHasQuestions !== false;
+  const questionsKnown =
+    questionsStatus === 'ready' && Boolean(selectedPlan?.cplan) && questionsPlan === selectedPlan?.cplan;
+  const hidePrice = shouldHideProveedorPrice({
+    hasSelectedPlan: Boolean(selectedPlan),
+    questionsStatus: questionsKnown ? 'ready' : questionsStatus,
+    questionsCount: healthQuestions.length,
+  });
 
   const healthInsureds = (funeral.asegurados || [])
     .filter((a) => String(a.identificacion || '').trim())
@@ -154,13 +182,6 @@ export default function ProveedorPlansApp() {
     } else {
       setConfirmed(true);
     }
-  }
-
-  async function loadQuestions(cplan: string): Promise<HealthQuestion[]> {
-    const qs = await fetchFuneralHealthQuestions(cplan, questionnaire.cramo, questionnaire.cproducto);
-    setHealthQuestions(qs);
-    setQuestionsPlan(cplan);
-    return qs;
   }
 
   async function handleContinuar() {
@@ -201,126 +222,101 @@ export default function ProveedorPlansApp() {
     }
 
     setLoadingQuestions(true);
-    let qs: HealthQuestion[];
     try {
-      qs = questionsKnown ? healthQuestions : await loadQuestions(selectedPlan.cplan);
-    } catch {
-      toast.error(
-        'Error al cargar preguntas',
-        'No pudimos obtener el cuestionario de salud. Intenta de nuevo.',
-      );
-      return;
+      await resolveProveedorContinue({
+        cplan: selectedPlan.cplan,
+        cramo: questionnaire.cramo,
+        cproducto: questionnaire.cproducto,
+        questionsKnown,
+        cachedQuestions: healthQuestions,
+        fetchQuestions: async (cplan, cramo, cproducto) => {
+          const qs = await fetchFuneralHealthQuestions(cplan, cramo, cproducto);
+          if (Array.isArray(qs)) {
+            setHealthQuestions(qs);
+            setQuestionsPlan(cplan);
+            setQuestionsStatus('ready');
+            setQuestionsError(null);
+          }
+          return qs;
+        },
+        onResolvedNoQuestions: async (patch) => {
+          setFuneral(patch);
+          await advanceSinCuestionario();
+        },
+        onOpenHealthModal: (qs) => {
+          setHealthQuestions(qs);
+          setHealthModalOpen(true);
+        },
+        onQuestionsError: (message) => {
+          setQuestionsStatus('error');
+          setQuestionsError(message);
+          toast.error('Error al cargar preguntas', message);
+        },
+      });
     } finally {
       setLoadingQuestions(false);
     }
-
-    if (qs.length === 0) {
-      setFuneral(proveedorHealthPatch(false));
-      await advanceSinCuestionario();
-      return;
-    }
-    setHealthModalOpen(true);
   }
 
   /** Mismo camino que personas: guarda respuestas, scoring y semáforo en el servidor (Nexus). */
   async function handleHealthConfirm(byInsured: Record<string, Record<string, unknown>>) {
     if (!selectedPlan?.cplan) return;
-    const questions = healthQuestions;
     setSavingHealth(true);
     try {
       const sessionId = getSessionId();
-      const packed = { byInsured };
       const snap = useWizardStore.getState();
-      // El proveedor viaja dentro del plan para que la solicitud en mesa técnica lo conserve.
-      const plan = planConProveedor(selectedPlan, snap.selectedProveedor, questionnaire.cproducto);
-      const health = mapHealthToFuneral(byInsured, questions);
-
-      await saveFuneralHealthAnswers({
-        sessionId,
-        cplan: selectedPlan.cplan,
-        cramo: questionnaire.cramo,
-        cproducto: questionnaire.cproducto,
-        tomadorRif: `${tomador.tipoDoc}-${tomador.identificacion}`,
-        planName: selectedPlan.name,
-        answers: packed,
-      });
-
       const canAdvance = typeof window.__bridgeAdvance === 'function' && sessionId !== 'standalone';
-      const { submission, scoring, quote: quoteAjustada, premiumAdjust, directPay, checkoutPatch } = await submitFuneralPolicyReview({
-        sessionId,
-        cplan: selectedPlan.cplan,
-        cramo: questionnaire.cramo,
-        cproducto: questionnaire.cproducto,
-        tomador: { ...tomador },
-        asegurado: { ...asegurado },
-        sameInsured,
-        hasBeneficiary: hasBeneficiary || (funeral.beneficiarios?.length ?? 0) > 0,
-        beneficiario: hasBeneficiary
-          ? { ...beneficiario }
-          : funeral.beneficiarios?.[0]
-            ? { ...funeral.beneficiarios[0] }
-            : undefined,
-        funeral: { ...snap.funeral, ...health },
-        selectedPlan: { ...plan },
-        quote: snap.quote ? { ...snap.quote } : null,
-        quoteState: snap.quoteState,
-        healthAnswers: packed,
-        documents: { ...documents },
-        metadataCanal: metadataCanal ?? undefined,
-        cproveedor: snap.cproveedor,
-        directCheckout: canAdvance,
-        priorSubmission: funeralSubmission
-          ? { id: funeralSubmission.id, sessionId: funeralSubmission.sessionId, verdict: funeralSubmission.verdict }
-          : null,
-      });
 
-      setFuneral(health);
-      // Recargo/descuento por respuestas: Pagos cobra la prima ajustada (sin aviso de montos).
-      if (premiumAdjust && quoteAjustada) {
-        const cur = useWizardStore.getState();
-        cur.setQuote({ ...(cur.quote ?? quoteAjustada), ...quoteAjustada }, cur.quoteVehicleSignature ?? '');
-      }
-      setHealthModalOpen(false);
-      const verdict = (scoring as { verdict?: string }).verdict;
-      const verdictMessage = (scoring as { verdictMessage?: string }).verdictMessage;
-
-      if (directPay && checkoutPatch && canAdvance) {
-        // Verde: a Pagos en la misma sesión con cobro obligatorio y los datos del proveedor.
-        setMetadataCanal({ ...(metadataCanal ?? {}), funeralSubmissionId: submission.id });
-        toast.success('Solicitud aprobada', 'Continúa con el pago.');
-        await window.__bridgeAdvance?.({ ...proveedorAdvancePatch(plan), ...checkoutPatch });
-        return;
-      }
-
-      setPendingSubmission({
-        id: submission.id,
-        scoreTotal: scoring.total ?? submission.scoreTotal,
-        verdict,
-        message: verdictMessage,
-      });
-
-      // Amarillo / rojo: queda bloqueado en esta sesión aunque recargue la página.
-      if (verdict && verdict !== 'emit') {
-        const lock = {
-          id: submission.id,
+      await executeProveedorHealthConfirm(
+        {
           sessionId,
-          cplan: selectedPlan.cplan,
-          verdict,
-          scoreTotal: scoring.total ?? submission.scoreTotal,
-          message: verdictMessage,
-          createdAt: new Date().toISOString(),
-        };
-        setFuneralSubmission(lock);
-        try { sessionStorage.setItem(`emision_funeral_submission:${sessionId}`, JSON.stringify(lock)); } catch { /* ignore */ }
-        try { await window.__bridge?.save?.(); } catch { /* ignore */ }
-      }
-
-      toast.success(
-        verdict === 'emit' ? 'Puedes continuar al pago' : 'Solicitud enviada',
-        verdictMessage || 'Un técnico revisará tu caso.',
+          selectedPlan,
+          selectedProveedor: snap.selectedProveedor,
+          cproveedor: snap.cproveedor,
+          cramo: questionnaire.cramo,
+          cproducto: questionnaire.cproducto,
+          tomador: tomador as unknown as Record<string, unknown>,
+          asegurado: asegurado as unknown as Record<string, unknown>,
+          sameInsured,
+          hasBeneficiary,
+          beneficiario: beneficiario as unknown as Record<string, unknown>,
+          funeral: snap.funeral,
+          quote: snap.quote,
+          quoteState: snap.quoteState,
+          documents: documents as unknown as Record<string, unknown>,
+          metadataCanal: metadataCanal as Record<string, unknown> | null,
+          priorSubmission: funeralSubmission
+            ? { id: funeralSubmission.id, sessionId: funeralSubmission.sessionId, verdict: funeralSubmission.verdict }
+            : null,
+          questions: healthQuestions,
+          byInsured,
+          canAdvance,
+          proveedorAdvancePatch,
+        },
+        {
+          saveHealthAnswers: saveFuneralHealthAnswers,
+          submitPolicyReview: submitFuneralPolicyReview,
+          onApplyFuneralHealth: (health) => setFuneral(health),
+          onApplyAdjustedQuote: (quoteAjustada) => {
+            const cur = useWizardStore.getState();
+            cur.setQuote({ ...(cur.quote ?? quoteAjustada), ...quoteAjustada }, cur.quoteVehicleSignature ?? '');
+          },
+          onCloseModal: () => setHealthModalOpen(false),
+          onSetSubmissionMeta: (submissionId) =>
+            setMetadataCanal({ ...(metadataCanal ?? {}), funeralSubmissionId: submissionId }),
+          onDirectAdvance: async (patch) => {
+            await window.__bridgeAdvance?.(patch);
+          },
+          onSetPendingSubmission: (pending) => setPendingSubmission(pending),
+          onLockSession: async (lock) => {
+            setFuneralSubmission(lock);
+            try { sessionStorage.setItem(`emision_funeral_submission:${lock.sessionId}`, JSON.stringify(lock)); } catch { /* ignore */ }
+            try { await window.__bridge?.save?.(); } catch { /* ignore */ }
+          },
+          onToastSuccess: (title, message) => toast.success(title, message),
+          onBlockedError: (err) => toastPersonasBlocked(err),
+        },
       );
-    } catch (err: unknown) {
-      toastPersonasBlocked(err);
     } finally {
       setSavingHealth(false);
     }
@@ -339,6 +335,30 @@ export default function ProveedorPlansApp() {
         continuarBusy={loadingQuestions}
       >
         <ProveedorStep hidePrice={hidePrice} />
+
+        {selectedPlan && questionsStatus === 'error' && questionsError && (
+          <div
+            role="alert"
+            className="mt-4 p-4 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle size={18} className="text-amber-600 shrink-0 mt-0.5" />
+              <div className="text-xs leading-relaxed">
+                <p className="font-bold text-amber-900">No se pudo cargar el cuestionario de salud</p>
+                <p className="text-amber-800 mt-0.5">{questionsError}</p>
+              </div>
+            </div>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setQuestionsRetryTick((n) => n + 1)}
+              className="shrink-0 border-amber-300 text-amber-950 hover:bg-amber-100 inline-flex items-center gap-1.5"
+            >
+              <RefreshCw size={13} />
+              Reintentar
+            </Button>
+          </div>
+        )}
 
         {confirmed && (
           <div className="mt-6 p-5 rounded-2xl bg-emerald-50 border-2 border-emerald-200 text-emerald-950 animate-spring-in">
