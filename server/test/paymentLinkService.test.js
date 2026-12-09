@@ -12,6 +12,10 @@ const {
   buildCheckoutLinkRequest,
   buildSsoDelegateRequest,
   createNexusPaymentSession,
+  normalizeWhatsappPhone,
+  resolveInsuredPhoneFromState,
+  extractNexusTokenFromCheckoutUrl,
+  sendPaymentLinkWhatsapp,
 } = require('../src/services/paymentLinkService');
 const { createPaymentLinksRouter } = require('../src/routes/paymentLinks');
 
@@ -263,12 +267,20 @@ test('buildSsoDelegateRequest uses allowed methods and flags fractional domicili
 test('POST /api/payment-links/emit checks permissions, caches sessionId and /regenerate avoids re-emission', async () => {
   let emitCalls = 0;
   let sessionCalls = 0;
+  const whatsappCalls = [];
 
   const router = createPaymentLinksRouter({
     hasApiKeyFn: () => true,
     fetchVisibilityFn: async () => null,
     resolveAllowedPayersFn: async () => null,
     resolveFlowContextFn: async () => ({ empresaId: 5, moduloGroupId: 13 }),
+    sendWhatsappFn: async ({ toPhone, checkoutUrl }) => {
+      whatsappCalls.push({ toPhone, checkoutUrl });
+      const normalized = normalizeWhatsappPhone(toPhone);
+      return normalized
+        ? { sent: true, to: normalized }
+        : { sent: false, to: null, error: 'Número inválido' };
+    },
     emitPolicyFn: async () => {
       emitCalls += 1;
       return {
@@ -314,11 +326,22 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
       sessionId: 'sess-unique-900',
       flow: 'rcv',
       frecuencia: 'M',
+      whatsappPhone: '584241234567',
       state: {
         quote: { mprima: 6000, mprimaext: 120, primaCuotaInicial: 0, ptasa: 50 },
-        tomador: { tipoDoc: 'V', identificacion: '11223344', nombre: 'Luis', apellido: 'Diaz' },
+        tomador: { tipoDoc: 'V', identificacion: '11223344', nombre: 'Luis', apellido: 'Diaz', telefono: '04141112233' },
       },
     };
+
+    // 400 when explicit whatsappPhone is invalid before calling emitPolicyFn
+    const invalidPhoneRes = await fetch(`${authSrv.baseUrl}/api/payment-links/emit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, whatsappPhone: '123' }),
+    });
+    assert.equal(invalidPhoneRes.status, 400);
+    assert.equal((await invalidPhoneRes.json()).code, 'INVALID_WHATSAPP_PHONE');
+    assert.equal(emitCalls, 0);
 
     const r1 = await fetch(`${authSrv.baseUrl}/api/payment-links/emit`, {
       method: 'POST',
@@ -330,6 +353,7 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     assert.equal(d1.policy.cnpoliza, '1-101-900');
     assert.match(d1.paymentUrl, /sid=1/);
     assert.match(d1.paymentUrl, /emp=5&grp=13/);
+    assert.deepEqual(d1.whatsapp, { sent: true, to: '584241234567' });
     assert.equal(emitCalls, 1);
 
     // Same sessionId reuses emission without calling emitPolicyFn again
@@ -342,15 +366,17 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     const d2 = await r2.json();
     assert.equal(d2.reusedEmission, true);
     assert.match(d2.paymentUrl, /sid=2/);
+    assert.deepEqual(d2.whatsapp, { sent: true, to: '584241234567' });
     assert.equal(emitCalls, 1);
 
-    // /regenerate creates a new checkout-link URL on the existing policy without re-emitting
+    // /regenerate creates a new checkout-link URL on the existing policy without re-emitting and sends WhatsApp
     const r3 = await fetch(`${authSrv.baseUrl}/api/payment-links/regenerate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         flow: 'rcv',
         frecuencia: 'M',
+        whatsappPhone: '0414-9998877',
         policy: d1.policy,
         state: payload.state,
       }),
@@ -358,8 +384,78 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     assert.equal(r3.status, 200);
     const d3 = await r3.json();
     assert.match(d3.paymentUrl, /sid=3/);
+    assert.deepEqual(d3.whatsapp, { sent: true, to: '584149998877' });
+    assert.equal(whatsappCalls.length, 3);
     assert.equal(emitCalls, 1);
   } finally {
     await authSrv.close();
+  }
+});
+
+test('normalizeWhatsappPhone, extractNexusTokenFromCheckoutUrl and sendPaymentLinkWhatsapp work as specified', async () => {
+  assert.equal(normalizeWhatsappPhone('0424-1234567'), '584241234567');
+  assert.equal(normalizeWhatsappPhone('+58 0424 123 4567'), '584241234567');
+  assert.equal(normalizeWhatsappPhone('4241234567'), '584241234567');
+  assert.equal(normalizeWhatsappPhone('584241234567'), '584241234567');
+  assert.equal(normalizeWhatsappPhone('12345'), '');
+
+  assert.equal(
+    resolveInsuredPhoneFromState({
+      sameInsured: false,
+      tomador: { telefono: '04120001122' },
+      asegurado: { telefono: '04249998877' },
+    }, 'rcv'),
+    '04249998877',
+  );
+  assert.equal(
+    resolveInsuredPhoneFromState({
+      funeral: {
+        asegurados: [
+          { parentesco: '2', telefono: '04120000001' },
+          { parentesco: '1', telefono: '04145556677' },
+        ],
+      },
+    }, 'personas'),
+    '04145556677',
+  );
+
+  const sampleCheckoutUrl =
+    'https://nexusqa.exelixitech.com/pagos/?nexus_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig&sid=3198&fk=LKcjXgJQJ2&wizardStep=5';
+  assert.equal(
+    extractNexusTokenFromCheckoutUrl(sampleCheckoutUrl),
+    'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig',
+  );
+
+  const prevUrl = process.env.URL_RAYMUNDO;
+  const prevTok = process.env.TOKEN_RAYMUNDO;
+  try {
+    process.env.URL_RAYMUNDO = 'https://produccion-n8n.oybew6.easypanel.host/webhook/';
+    process.env.TOKEN_RAYMUNDO = 'raymundo-test-token';
+
+    let sent = null;
+    const res = await sendPaymentLinkWhatsapp({
+      toPhone: '0424-1234567',
+      checkoutUrl: sampleCheckoutUrl,
+      httpClient: {
+        async post(url, body, config) {
+          sent = { url, body, headers: config.headers };
+          return { status: 200, data: { ok: true } };
+        },
+      },
+    });
+
+    assert.deepEqual(res, { sent: true, to: '584241234567' });
+    assert.equal(
+      sent.url,
+      'https://produccion-n8n.oybew6.easypanel.host/webhook/lamundial-poliza-pendiente-pago',
+    );
+    assert.equal(sent.headers['x-webhook-token'], 'raymundo-test-token');
+    assert.deepEqual(sent.body, {
+      to: '584241234567',
+      nexus_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig',
+    });
+  } finally {
+    if (prevUrl === undefined) delete process.env.URL_RAYMUNDO; else process.env.URL_RAYMUNDO = prevUrl;
+    if (prevTok === undefined) delete process.env.TOKEN_RAYMUNDO; else process.env.TOKEN_RAYMUNDO = prevTok;
   }
 });

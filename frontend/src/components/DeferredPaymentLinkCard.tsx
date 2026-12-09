@@ -1,17 +1,19 @@
 import { useState } from 'react';
 import {
-  CheckCircle2, Copy, ExternalLink, Link2, RefreshCw, FileDown, AlertTriangle, Clock, Loader2,
+  CheckCircle2, Copy, ExternalLink, Link2, RefreshCw, FileDown, AlertTriangle, Clock, Loader2, MessageSquare,
 } from 'lucide-react';
 import type { IssuedPolicy } from '../types';
-import type { PaymentLinkCheckoutInfo } from '../lib/payment-links-api';
+import type { PaymentLinkCheckoutInfo, WhatsappSendResult } from '../lib/payment-links-api';
 import { toast } from '../store/toastStore';
 import { formatQuoteUsdMoney, formatQuoteVesLabel } from '../lib/money';
+import { formatWhatsappPhoneDisplay } from '../lib/whatsapp-phone';
 
 interface Props {
   policy: IssuedPolicy;
   paymentUrl: string | null;
   paymentLinkError?: string;
   checkout?: PaymentLinkCheckoutInfo | null;
+  whatsapp?: WhatsappSendResult | null;
   regenerating?: boolean;
   onRegenerate?: () => void;
   onNewQuote?: () => void;
@@ -22,6 +24,7 @@ export function DeferredPaymentLinkCard({
   paymentUrl,
   paymentLinkError,
   checkout,
+  whatsapp,
   regenerating = false,
   onRegenerate,
   onNewQuote,
@@ -147,6 +150,22 @@ export function DeferredPaymentLinkCard({
                 </a>
               </div>
             </div>
+            {whatsapp?.sent && whatsapp.to && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 flex items-center gap-2 text-xs text-emerald-900">
+                <MessageSquare size={14} className="text-emerald-600 shrink-0" />
+                <span>
+                  Enlace enviado por WhatsApp al <strong className="font-mono">{formatWhatsappPhoneDisplay(whatsapp.to)}</strong>.
+                </span>
+              </div>
+            )}
+            {whatsapp && !whatsapp.sent && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 flex items-start gap-2 text-xs text-amber-900">
+                <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+                <span>
+                  No se pudo enviar por WhatsApp{whatsapp.error ? `: ${whatsapp.error}` : ''}. Puedes copiar el enlace o usar «Regenerar enlace».
+                </span>
+              </div>
+            )}
           </>
         ) : (
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 flex items-start gap-2.5 text-xs text-amber-900">

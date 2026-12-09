@@ -18,6 +18,9 @@ const {
   buildCheckoutLinkRequest,
   createNexusPaymentSession,
   resolveAllowedPayersIfRestricted,
+  normalizeWhatsappPhone,
+  resolveInsuredPhoneFromState,
+  sendPaymentLinkWhatsapp,
 } = require('../services/paymentLinkService');
 
 const SESSION_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
@@ -160,10 +163,17 @@ function createPaymentLinksRouter(deps = {}) {
   const router = express.Router();
   const emitPolicyFn = deps.emitPolicyFn || defaultEmitPolicy;
   const createSessionFn = deps.createSessionFn || createNexusPaymentSession;
+  const sendWhatsappFn = deps.sendWhatsappFn || sendPaymentLinkWhatsapp;
   const resolveFlowContextFn = deps.resolveFlowContextFn || resolveCheckoutFlowContext;
   const fetchVisibilityFn = deps.fetchVisibilityFn || fetchCanalVisibility;
   const resolveAllowedPayersFn = deps.resolveAllowedPayersFn || resolveAllowedPayersIfRestricted;
   const hasApiKeyFn = deps.hasApiKeyFn || (() => Boolean(getNexusApiKey()));
+
+  function resolveTargetPhone(body, state, flow) {
+    const explicit = String(body?.whatsappPhone ?? '').trim();
+    if (explicit) return explicit;
+    return resolveInsuredPhoneFromState(state, flow);
+  }
 
   async function verifyPermission(req, state) {
     const meta = {
@@ -226,6 +236,14 @@ function createPaymentLinksRouter(deps = {}) {
     const sessionId = String(body.sessionId || state.sessionId || '').trim();
     const flow = normalizeFlow(body.flow, state);
     const frecuencia = resolveFrecuenciaForFlow(flow, body, state);
+    const targetPhone = resolveTargetPhone(body, state, flow);
+    if (body.whatsappPhone !== undefined && !normalizeWhatsappPhone(targetPhone)) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_WHATSAPP_PHONE',
+        message: 'El número de teléfono para WhatsApp no es válido (ej. 04241234567 o 584241234567).',
+      });
+    }
 
     // Idempotencia por sesión: si ya emitió en esta sesión, solo regenera un link SSO fresco.
     if (sessionId) {
@@ -252,6 +270,10 @@ function createPaymentLinksRouter(deps = {}) {
           const session = await createSessionFn(checkoutBody, {
             publicOriginHint: resolvePublicOriginHint(req),
           });
+          const whatsapp = await sendWhatsappFn({
+            toPhone: targetPhone,
+            checkoutUrl: session.redirect_url,
+          });
           return res.status(200).json({
             success: true,
             reusedEmission: true,
@@ -259,6 +281,7 @@ function createPaymentLinksRouter(deps = {}) {
             checkout: checkoutInfo,
             paymentUrl: session.redirect_url,
             expiresInSeconds: 3600,
+            whatsapp,
           });
         } catch (linkErr) {
           return res.status(200).json({
@@ -344,6 +367,10 @@ function createPaymentLinksRouter(deps = {}) {
         const session = await createSessionFn(checkoutBody, {
           publicOriginHint: resolvePublicOriginHint(req),
         });
+        const whatsapp = await sendWhatsappFn({
+          toPhone: targetPhone,
+          checkoutUrl: session.redirect_url,
+        });
 
         return res.status(201).json({
           success: true,
@@ -351,6 +378,7 @@ function createPaymentLinksRouter(deps = {}) {
           checkout: checkoutInfo,
           paymentUrl: session.redirect_url,
           expiresInSeconds: 3600,
+          whatsapp,
         });
       } catch (linkErr) {
         return res.status(201).json({
@@ -397,6 +425,14 @@ function createPaymentLinksRouter(deps = {}) {
 
     try {
       const flow = normalizeFlow(body.flow, state);
+      const targetPhone = resolveTargetPhone(body, state, flow);
+      if (body.whatsappPhone !== undefined && !normalizeWhatsappPhone(targetPhone)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_WHATSAPP_PHONE',
+          message: 'El número de teléfono para WhatsApp no es válido (ej. 04241234567 o 584241234567).',
+        });
+      }
       const frecuencia = resolveFrecuenciaForFlow(flow, body, state);
       const mergedQuote = {
         ...(state.quote || {}),
@@ -431,6 +467,10 @@ function createPaymentLinksRouter(deps = {}) {
       const session = await createSessionFn(checkoutBody, {
         publicOriginHint: resolvePublicOriginHint(req),
       });
+      const whatsapp = await sendWhatsappFn({
+        toPhone: targetPhone,
+        checkoutUrl: session.redirect_url,
+      });
 
       return res.status(200).json({
         success: true,
@@ -438,6 +478,7 @@ function createPaymentLinksRouter(deps = {}) {
         checkout: checkoutInfo,
         paymentUrl: session.redirect_url,
         expiresInSeconds: 3600,
+        whatsapp,
       });
     } catch (err) {
       const status = err.httpStatus || err.status || 502;
