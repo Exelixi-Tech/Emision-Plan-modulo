@@ -558,4 +558,6 @@ module.exports = {
   buildPlanesV2Body,
   normalizePlanRow,
   fetchPlanesV2,
+  getValrepBaseUrl,
+  getValrepAuthHeaders,
 };
