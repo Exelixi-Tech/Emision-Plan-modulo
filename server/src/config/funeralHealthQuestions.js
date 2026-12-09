@@ -205,6 +205,7 @@ async function resolveQuestionsForPlan(cplan, opts = {}) {
     catalogForConsultedRamo,
     catalogForProducto,
     questionsStoredForRamo,
+    ramoForProductoConfig,
     scoringRulesStoredForRamo,
   } = require('./healthQuestionsByRamo');
   const prod = String(opts.cproducto ?? meta?.cproducto ?? '').trim();
@@ -212,9 +213,9 @@ async function resolveQuestionsForPlan(cplan, opts = {}) {
   // 57 funerario). Otro producto (4 en 1…) no hereda el cuestionario por el ramo de su plan.
   // Sin producto en el SSO se usa el ramo, como antes.
   const byProducto = catalogForProducto(prod);
-  const cramo = byProducto ? byProducto.cramo : resolveHealthCramo(opts, meta);
-  const consulted = byProducto || (prod ? null : catalogForConsultedRamo(cramo));
-  const ramoDirecto =
+  let cramo = byProducto ? byProducto.cramo : resolveHealthCramo(opts, meta);
+  let consulted = byProducto || (prod ? null : catalogForConsultedRamo(cramo));
+  let ramoDirecto =
     consulted &&
     (consulted.kind === 'ap' ||
       consulted.kind === 'vida' ||
@@ -248,6 +249,16 @@ async function resolveQuestionsForPlan(cplan, opts = {}) {
       });
       if (cfg?.healthScoringRules && !scoringRulesRaw) {
         scoringRulesRaw = cfg.healthScoringRules;
+      }
+      // Producto elegido en el selector del panel (healthProductoRamo): solo si ninguna lista
+      // por variable de entorno lo reconoce; esas siguen mandando.
+      if (!consulted && prod) {
+        const ramoMapeado = ramoForProductoConfig(cfg, prod);
+        if (ramoMapeado) {
+          cramo = ramoMapeado;
+          consulted = { kind: 'panel', questions: [], cramo: ramoMapeado };
+          ramoDirecto = true;
+        }
       }
       if (!ramoRulesRaw) ramoRulesRaw = scoringRulesStoredForRamo(cfg, cramo);
       if (ramoDirecto) {
