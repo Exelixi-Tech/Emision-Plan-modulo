@@ -11,10 +11,11 @@ const patrimonialRoutes = require('./patrimonial');
 const exelixiRoutes = require('./exelixiEmission');
 const { fetchCanalVisibility, resolveEntityContext } = require('../services/canalClient');
 const {
-  getNexusSsoApiKey,
+  getNexusApiKey,
   allowsEmitPendingServer,
   computeFirstInstallmentCheckout,
-  buildSsoDelegateRequest,
+  resolveCheckoutFlowContext,
+  buildCheckoutLinkRequest,
   createNexusPaymentSession,
   resolveAllowedPayersIfRestricted,
 } = require('../services/paymentLinkService');
@@ -159,9 +160,10 @@ function createPaymentLinksRouter(deps = {}) {
   const router = express.Router();
   const emitPolicyFn = deps.emitPolicyFn || defaultEmitPolicy;
   const createSessionFn = deps.createSessionFn || createNexusPaymentSession;
+  const resolveFlowContextFn = deps.resolveFlowContextFn || resolveCheckoutFlowContext;
   const fetchVisibilityFn = deps.fetchVisibilityFn || fetchCanalVisibility;
   const resolveAllowedPayersFn = deps.resolveAllowedPayersFn || resolveAllowedPayersIfRestricted;
-  const hasApiKeyFn = deps.hasApiKeyFn || (() => Boolean(getNexusSsoApiKey()));
+  const hasApiKeyFn = deps.hasApiKeyFn || (() => Boolean(getNexusApiKey()));
 
   async function verifyPermission(req, state) {
     const meta = {
@@ -231,19 +233,23 @@ function createPaymentLinksRouter(deps = {}) {
       if (cached && Date.now() - cached.createdAt <= SESSION_CACHE_TTL_MS && cached.policy?.cnpoliza) {
         try {
           const checkoutInfo = cached.checkoutInfo;
+          const { empresaId, moduloGroupId } = await resolveFlowContextFn({ req, state, sessionId });
           const allowedPayers = await resolveAllowedPayersFn({
-            empresaId: Number(req.empresa?.id ?? 1) || 1,
+            empresaId,
             flow,
             state,
           });
-          const ssoBody = buildSsoDelegateRequest({
+          const checkoutBody = buildCheckoutLinkRequest({
+            empresaId,
+            moduloGroupId,
+            flow,
             state,
             meta,
             policy: cached.policy,
             checkoutInfo,
             allowedPayers,
           });
-          const session = await createSessionFn(ssoBody, {
+          const session = await createSessionFn(checkoutBody, {
             publicOriginHint: resolvePublicOriginHint(req),
           });
           return res.status(200).json({
@@ -317,21 +323,25 @@ function createPaymentLinksRouter(deps = {}) {
         _sessionEmissions.set(sessionId, { createdAt: Date.now(), policy, checkoutInfo });
       }
 
+      const flowCtx = await resolveFlowContextFn({ req, state, sessionId });
       const allowedPayers = await resolveAllowedPayersFn({
-        empresaId: Number(req.empresa?.id ?? 1) || 1,
+        empresaId: flowCtx.empresaId,
         flow,
         state,
       });
 
       try {
-        const ssoBody = buildSsoDelegateRequest({
+        const checkoutBody = buildCheckoutLinkRequest({
+          empresaId: flowCtx.empresaId,
+          moduloGroupId: flowCtx.moduloGroupId,
+          flow,
           state,
           meta,
           policy,
           checkoutInfo,
           allowedPayers,
         });
-        const session = await createSessionFn(ssoBody, {
+        const session = await createSessionFn(checkoutBody, {
           publicOriginHint: resolvePublicOriginHint(req),
         });
 
@@ -401,19 +411,24 @@ function createPaymentLinksRouter(deps = {}) {
         cnpoliza: policy.cnpoliza,
         cnrecibo: policy.cnrecibo || '',
       });
+      const sessionId = String(body.sessionId || state?.sessionId || '').trim();
+      const { empresaId, moduloGroupId } = await resolveFlowContextFn({ req, state, sessionId });
       const allowedPayers = await resolveAllowedPayersFn({
-        empresaId: Number(req.empresa?.id ?? 1) || 1,
+        empresaId,
         flow,
         state,
       });
-      const ssoBody = buildSsoDelegateRequest({
+      const checkoutBody = buildCheckoutLinkRequest({
+        empresaId,
+        moduloGroupId,
+        flow,
         state,
         meta,
         policy,
         checkoutInfo,
         allowedPayers,
       });
-      const session = await createSessionFn(ssoBody, {
+      const session = await createSessionFn(checkoutBody, {
         publicOriginHint: resolvePublicOriginHint(req),
       });
 

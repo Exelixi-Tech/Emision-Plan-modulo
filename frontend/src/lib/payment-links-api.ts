@@ -47,6 +47,7 @@ export async function regeneratePaymentLink(payload: {
   policy: IssuedPolicy;
   plan?: string;
   frecuencia?: string;
+  sessionId?: string;
 }): Promise<EmitPaymentLinkResponse> {
   const { data } = await api.post<EmitPaymentLinkResponse>('/payment-links/regenerate', payload);
   return data;
