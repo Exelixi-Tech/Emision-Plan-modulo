@@ -4,9 +4,14 @@ const http = require('node:http');
 const express = require('express');
 
 const {
+  getNexusApiKey,
+  getNexusBaseUrls,
   allowsEmitPendingServer,
   computeFirstInstallmentCheckout,
+  resolveCheckoutFlowContext,
+  buildCheckoutLinkRequest,
   buildSsoDelegateRequest,
+  createNexusPaymentSession,
 } = require('../src/services/paymentLinkService');
 const { createPaymentLinksRouter } = require('../src/routes/paymentLinks');
 
@@ -91,6 +96,130 @@ test('computeFirstInstallmentCheckout computes 1st installment for fractional vs
   assert.equal(annual.totalVes, 5000);
 });
 
+test('getNexusApiKey & getNexusBaseUrls prioritize NEXUS_API_KEY and /nexus-api prefix', () => {
+  const prevApi = process.env.NEXUS_API_KEY;
+  const prevSso = process.env.NEXUS_SSO_API_KEY;
+  const prevUrl = process.env.NEXUS_API_URL;
+  try {
+    process.env.NEXUS_API_KEY = 'main-nexus-key';
+    process.env.NEXUS_SSO_API_KEY = 'stale-sso-key';
+    assert.equal(getNexusApiKey(), 'main-nexus-key');
+
+    process.env.NEXUS_API_URL = 'https://nexusqa.exelixitech.com';
+    const bases = getNexusBaseUrls();
+    assert.equal(bases[0], 'https://nexusqa.exelixitech.com/nexus-api');
+    assert.equal(bases[1], 'https://nexusqa.exelixitech.com');
+    assert.equal(bases[2], 'http://127.0.0.1:3092');
+  } finally {
+    if (prevApi === undefined) delete process.env.NEXUS_API_KEY; else process.env.NEXUS_API_KEY = prevApi;
+    if (prevSso === undefined) delete process.env.NEXUS_SSO_API_KEY; else process.env.NEXUS_SSO_API_KEY = prevSso;
+    if (prevUrl === undefined) delete process.env.NEXUS_API_URL; else process.env.NEXUS_API_URL = prevUrl;
+  }
+});
+
+test('resolveCheckoutFlowContext reads state._flowMeta or queries GET /api/flow/session/:sid', async () => {
+  const fromState = await resolveCheckoutFlowContext({
+    req: { empresa: { id: 5 } },
+    state: { _flowMeta: { moduloGroupId: 13 } },
+  });
+  assert.deepEqual(fromState, { empresaId: 5, moduloGroupId: 13 });
+
+  const queriedUrls = [];
+  const fromSid = await resolveCheckoutFlowContext({
+    req: { empresa: { id: 1 } },
+    state: {},
+    sessionId: '316',
+    httpClient: {
+      async get(url) {
+        queriedUrls.push(url);
+        return {
+          status: 200,
+          data: {
+            success: true,
+            data: { empresaId: 5, data: { _flowMeta: { moduloGroupId: 14 } } },
+          },
+        };
+      },
+    },
+  });
+  assert.deepEqual(fromSid, { empresaId: 5, moduloGroupId: 14 });
+  assert.match(queriedUrls[0], /\/api\/flow\/session\/316$/);
+});
+
+test('buildCheckoutLinkRequest and createNexusPaymentSession call POST /api/flow/checkout-link with NEXUS_API_KEY', async () => {
+  const checkoutInfo = computeFirstInstallmentCheckout({
+    flow: 'personas',
+    frecuencia: 'T',
+    quote: { mprima: 4000, mprimaext: 80, primaCuotaInicial: 20, ptasa: 50 },
+    planName: 'Funerario',
+    cnpoliza: '1-101-88',
+    cnrecibo: 'REC-88',
+  });
+  const body = buildCheckoutLinkRequest({
+    empresaId: 5,
+    moduloGroupId: 13,
+    flow: 'personas',
+    state: {
+      tomador: {
+        tipoDoc: 'V',
+        identificacion: '12345678',
+        nombre: 'Ana',
+        apellido: 'Perez',
+        telefono: '04141234567',
+      },
+    },
+    meta: {},
+    policy: {
+      cnpoliza: '1-101-88',
+      cnrecibo: 'REC-88',
+      urlpoliza: 'https://pdf/poliza',
+    },
+    checkoutInfo,
+    allowedPayers: [{ role: 'Tomador y titular', documentType: 'V', documentNumber: '12345678' }],
+  });
+
+  assert.equal(body.empresaId, 5);
+  assert.equal(body.moduloGroupId, 13);
+  assert.deepEqual(body.rules.methods, ['mobile', 'otp']);
+  assert.equal(body.rules.fraccionado, true);
+  assert.equal(body.rules.onSuccess.mode, 'none');
+  assert.equal(body.payload.deferredPolicyCheckout, true);
+  assert.equal(body.payload.product, 'funerario');
+  assert.equal(body.payload.cnpoliza, '1-101-88');
+  assert.equal(body.payload.cnrecibo, 'REC-88');
+  assert.equal(body.payload.requireFirstPayment, true);
+  assert.equal(body.payload.requireDomiciliacion, true);
+
+  const prevApi = process.env.NEXUS_API_KEY;
+  try {
+    process.env.NEXUS_API_KEY = 'nexus-server-key-test';
+    let capturedCall = null;
+    const session = await createNexusPaymentSession(body, {
+      httpClient: {
+        async post(url, postBody, config) {
+          capturedCall = { url, postBody, headers: config.headers };
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                sid: '777',
+                checkoutUrl: 'https://nexusqa.exelixitech.com/pagos/?sid=777',
+              },
+            },
+          };
+        },
+      },
+    });
+    assert.match(capturedCall.url, /\/api\/flow\/checkout-link$/);
+    assert.equal(capturedCall.headers['x-api-key'], 'nexus-server-key-test');
+    assert.equal(session.redirect_url, 'https://nexusqa.exelixitech.com/pagos/?sid=777');
+    assert.equal(session.sid, '777');
+  } finally {
+    if (prevApi === undefined) delete process.env.NEXUS_API_KEY; else process.env.NEXUS_API_KEY = prevApi;
+  }
+});
+
 test('buildSsoDelegateRequest uses allowed methods and flags fractional domiciliation requirement', () => {
   const checkoutInfo = computeFirstInstallmentCheckout({
     flow: 'personas',
@@ -139,6 +268,7 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     hasApiKeyFn: () => true,
     fetchVisibilityFn: async () => null,
     resolveAllowedPayersFn: async () => null,
+    resolveFlowContextFn: async () => ({ empresaId: 5, moduloGroupId: 13 }),
     emitPolicyFn: async () => {
       emitCalls += 1;
       return {
@@ -153,12 +283,11 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
         },
       };
     },
-    createSessionFn: async (ssoBody) => {
+    createSessionFn: async (checkoutBody) => {
       sessionCalls += 1;
       return {
-        redirect_url: `https://pagos.test/sso?session=${sessionCalls}&pol=${ssoBody.metadata.payload.cnpoliza}`,
-        empresa: 1,
-        modulo: 'pagos',
+        redirect_url: `https://pagos.test/pagos/?sid=${sessionCalls}&emp=${checkoutBody.empresaId}&grp=${checkoutBody.moduloGroupId}&pol=${checkoutBody.payload.cnpoliza}`,
+        sid: String(sessionCalls),
       };
     },
   });
@@ -199,7 +328,8 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     assert.equal(r1.status, 201);
     const d1 = await r1.json();
     assert.equal(d1.policy.cnpoliza, '1-101-900');
-    assert.match(d1.paymentUrl, /session=1/);
+    assert.match(d1.paymentUrl, /sid=1/);
+    assert.match(d1.paymentUrl, /emp=5&grp=13/);
     assert.equal(emitCalls, 1);
 
     // Same sessionId reuses emission without calling emitPolicyFn again
@@ -211,10 +341,10 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     assert.equal(r2.status, 200);
     const d2 = await r2.json();
     assert.equal(d2.reusedEmission, true);
-    assert.match(d2.paymentUrl, /session=2/);
+    assert.match(d2.paymentUrl, /sid=2/);
     assert.equal(emitCalls, 1);
 
-    // /regenerate creates a new SSO URL on the existing policy without re-emitting
+    // /regenerate creates a new checkout-link URL on the existing policy without re-emitting
     const r3 = await fetch(`${authSrv.baseUrl}/api/payment-links/regenerate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -227,7 +357,7 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     });
     assert.equal(r3.status, 200);
     const d3 = await r3.json();
-    assert.match(d3.paymentUrl, /session=3/);
+    assert.match(d3.paymentUrl, /sid=3/);
     assert.equal(emitCalls, 1);
   } finally {
     await authSrv.close();

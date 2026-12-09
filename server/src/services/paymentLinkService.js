@@ -1,6 +1,6 @@
 /**
  * Servicio para emitir pólizas pendientes y generar enlaces de pago diferido
- * vía Nexus `POST /api/auth/sso-delegate` (target: "pagos").
+ * vía Nexus `POST /api/flow/checkout-link`.
  */
 const axios = require('axios');
 const { fetchProductConfig } = require('./nexusProductConfig');
@@ -12,26 +12,38 @@ function round2(n) {
   return Math.round(Number(n) * 100) / 100;
 }
 
-function getNexusSsoApiKey() {
+function getNexusApiKey() {
   return String(
-    process.env.NEXUS_SSO_API_KEY
-    || process.env.NEXUS_API_KEY
+    process.env.NEXUS_API_KEY
     || process.env.NEXUS_SERVICE_API_KEY
+    || process.env.NEXUS_SSO_API_KEY
     || '',
   ).trim();
 }
 
-function getNexusSsoBaseUrls() {
+const getNexusSsoApiKey = getNexusApiKey;
+
+function getNexusBaseUrls() {
   const primary = String(
-    process.env.NEXUS_SSO_URL
-    || process.env.NEXUS_API_URL
+    process.env.NEXUS_API_URL
+    || process.env.NEXUS_SSO_URL
     || 'http://127.0.0.1:3092',
   ).trim().replace(/\/$/, '');
-  const bases = [primary];
+  const bases = [];
+  try {
+    const parsed = new URL(primary);
+    const hasEmptyPath = !parsed.pathname || parsed.pathname === '/';
+    if (!parsed.port && hasEmptyPath) {
+      bases.push(`${primary}/nexus-api`);
+    }
+  } catch {
+    /* ignore */
+  }
+  bases.push(primary);
   if (!primary.includes('127.0.0.1') && !primary.includes('localhost')) {
     bases.push('http://127.0.0.1:3092');
   }
-  return bases;
+  return [...new Set(bases)];
 }
 
 /**
@@ -252,18 +264,23 @@ function pickPayerFromState(state = {}) {
   };
 }
 
-/**
- * Construye el request para `POST /api/auth/sso-delegate` de Nexus.
- * Nota: Nexus valida `rules.methods` estrictamente (solo 'mobile' | 'otp' | 'domiciliacion')
- * y rechaza 'domiciliacion' cuando `rules.fraccionado === true`.
- */
-function buildSsoDelegateRequest({ state, meta = {}, policy, checkoutInfo, allowedPayers = null }) {
+function buildCheckoutPayload({
+  flow = 'rcv',
+  state,
+  meta = {},
+  policy,
+  checkoutInfo,
+  allowedPayers = null,
+}) {
   const m = meta && typeof meta === 'object' ? meta : {};
   const cproductor = String(m.cproductor || process.env.LAMUNDIAL_PRODUCTOR || '80080').trim();
   const canal = String(m.canal || m.ccanalalt_in || m.ccanalalt || m.citem || '1').trim();
   const cnpoliza = String(policy?.cnpoliza || policy?.number || '').trim();
   const cnrecibo = String(policy?.cnrecibo || '').trim();
   const idOperacion = `${cnpoliza}:${cnrecibo || policy?.internalPolicyId || '1'}`;
+  const productKey = (flow === 'personas' || flow === 'proveedor')
+    ? 'funerario'
+    : (flow === 'patrimonial' ? 'patrimoniales' : 'rcv');
 
   const canalContext = {};
   const copyKeys = [
@@ -278,53 +295,168 @@ function buildSsoDelegateRequest({ state, meta = {}, policy, checkoutInfo, allow
   }
 
   return {
-    target: 'pagos',
     cproductor,
     canal,
-    metadata: {
+    checkout: {
+      referenceId: idOperacion,
+      title: checkoutInfo.title,
+      subtitle: checkoutInfo.subtitle,
+      totalVes: checkoutInfo.totalVes,
+      ...(checkoutInfo.totalUsd != null ? { totalUsd: checkoutInfo.totalUsd } : {}),
+      exchangeRate: checkoutInfo.exchangeRate,
+      lines: checkoutInfo.lines,
+    },
+    rules: {
+      requirePayment: true,
+      // Solo mobile y otp en rules.methods; en fraccionado Pagos activa Domiciliación
+      // automáticamente en la fase 2 después de cobrar la 1ª cuota.
+      methods: ['mobile', 'otp'],
+      fraccionado: checkoutInfo.fraccionado,
+      autoRedirect: false,
+      onSuccess: {
+        mode: 'none',
+      },
+    },
+    payer: pickPayerFromState(state),
+    payload: {
+      idOperacion,
+      deferredPolicyCheckout: true,
+      product: productKey,
       cproductor,
       canal,
       ...canalContext,
-      checkout: {
-        referenceId: idOperacion,
-        title: checkoutInfo.title,
-        subtitle: checkoutInfo.subtitle,
-        totalVes: checkoutInfo.totalVes,
-        ...(checkoutInfo.totalUsd != null ? { totalUsd: checkoutInfo.totalUsd } : {}),
-        exchangeRate: checkoutInfo.exchangeRate,
-        lines: checkoutInfo.lines,
-      },
-      rules: {
-        requirePayment: true,
-        // Solo mobile y otp en rules.methods; en fraccionado Pagos activa Domiciliación
-        // automáticamente en la fase 2 después de cobrar la 1ª cuota.
-        methods: ['mobile', 'otp'],
-        fraccionado: checkoutInfo.fraccionado,
-        autoRedirect: false,
-        onSuccess: {
-          mode: 'none',
-        },
-      },
-      payer: pickPayerFromState(state),
-      payload: {
-        idOperacion,
-        deferredPolicyCheckout: true,
-        cnpoliza,
-        numeroPoliza: cnpoliza,
-        cnrecibo,
-        internalPolicyId: policy?.internalPolicyId || '',
-        urlpoliza: policy?.urlpoliza || '',
-        url_conductor_habitual: policy?.url_conductor_habitual || '',
-        url_club_arys: policy?.url_club_arys || '',
-        frecuencia: checkoutInfo.ifrecuencia,
-        ifrecuencia: checkoutInfo.ifrecuencia,
-        fraccionado: checkoutInfo.fraccionado,
-        ncuota: checkoutInfo.cuotas,
-        requireFirstPayment: checkoutInfo.fraccionado,
-        requireDomiciliacion: checkoutInfo.fraccionado,
-        exelixiCatalog: Boolean(policy?.metadata?.exelixiCatalog),
-        ...(Array.isArray(allowedPayers) && allowedPayers.length > 0 ? { allowedPayers } : {}),
-      },
+      cnpoliza,
+      numeroPoliza: cnpoliza,
+      cnrecibo,
+      internalPolicyId: policy?.internalPolicyId || '',
+      urlpoliza: policy?.urlpoliza || '',
+      url_conductor_habitual: policy?.url_conductor_habitual || '',
+      url_club_arys: policy?.url_club_arys || '',
+      frecuencia: checkoutInfo.ifrecuencia,
+      ifrecuencia: checkoutInfo.ifrecuencia,
+      fraccionado: checkoutInfo.fraccionado,
+      ncuota: checkoutInfo.cuotas,
+      requireFirstPayment: checkoutInfo.fraccionado,
+      requireDomiciliacion: checkoutInfo.fraccionado,
+      exelixiCatalog: Boolean(policy?.metadata?.exelixiCatalog),
+      ...(Array.isArray(allowedPayers) && allowedPayers.length > 0 ? { allowedPayers } : {}),
+    },
+  };
+}
+
+/**
+ * Resuelve `{ empresaId, moduloGroupId }` requeridos por `POST /api/flow/checkout-link`.
+ * Orden: estado hidratado (`_flowMeta`) -> `GET /api/flow/session/:sid` ->
+ * `POST /api/flow/start-from-token` -> `NEXUS_DEFAULT_MODULO_GROUP_ID`.
+ */
+async function resolveCheckoutFlowContext({ req, state, sessionId, httpClient = axios } = {}) {
+  let empresaId = Number(req?.empresa?.id || state?._flowMeta?.empresaId || 1) || 1;
+  const fromState = Number(state?._flowMeta?.moduloGroupId ?? state?.moduloGroupId ?? 0);
+  if (Number.isInteger(fromState) && fromState > 0) {
+    return { empresaId, moduloGroupId: fromState };
+  }
+
+  async function fetchGroupFromSid(sid) {
+    if (!sid) return null;
+    for (const base of getNexusBaseUrls()) {
+      try {
+        const res = await httpClient.get(
+          `${base}/api/flow/session/${encodeURIComponent(sid)}`,
+          { timeout: 8_000, validateStatus: () => true },
+        );
+        if (res.status === 200 && res.data?.success && res.data?.data) {
+          const emp = Number(res.data.data.empresaId || 0);
+          if (emp > 0) empresaId = emp;
+          const grp = Number(
+            res.data.data.data?._flowMeta?.moduloGroupId
+            ?? res.data.data.moduloGroupId
+            ?? 0,
+          );
+          if (Number.isInteger(grp) && grp > 0) {
+            return { empresaId, moduloGroupId: grp };
+          }
+        }
+      } catch {
+        /* intentar siguiente base */
+      }
+    }
+    return null;
+  }
+
+  const cleanSid = String(sessionId || state?.sessionId || '').trim();
+  if (cleanSid) {
+    const found = await fetchGroupFromSid(cleanSid);
+    if (found) return found;
+  }
+
+  const nexusToken = req?.nexusToken;
+  if (nexusToken) {
+    for (const base of getNexusBaseUrls()) {
+      try {
+        const res = await httpClient.post(
+          `${base}/api/flow/start-from-token`,
+          { nexus_token: nexusToken },
+          { timeout: 8_000, validateStatus: () => true },
+        );
+        if (res.status >= 200 && res.status < 300 && res.data?.data?.sid) {
+          const found = await fetchGroupFromSid(String(res.data.data.sid));
+          if (found) return found;
+        }
+      } catch {
+        /* intentar siguiente base */
+      }
+    }
+  }
+
+  const envGrp = Number(process.env.NEXUS_DEFAULT_MODULO_GROUP_ID || 0);
+  if (Number.isInteger(envGrp) && envGrp > 0) {
+    return { empresaId, moduloGroupId: envGrp };
+  }
+
+  const err = new Error('No se pudo determinar moduloGroupId del flujo en Nexus para generar el enlace de pago.');
+  err.code = 'MISSING_MODULO_GROUP_ID';
+  err.httpStatus = 400;
+  throw err;
+}
+
+/**
+ * Construye el request para `POST /api/flow/checkout-link` de Nexus.
+ */
+function buildCheckoutLinkRequest({
+  empresaId = 1,
+  moduloGroupId,
+  flow = 'rcv',
+  state,
+  meta = {},
+  policy,
+  checkoutInfo,
+  allowedPayers = null,
+}) {
+  const built = buildCheckoutPayload({ flow, state, meta, policy, checkoutInfo, allowedPayers });
+  return {
+    empresaId: Number(empresaId) || 1,
+    moduloGroupId: Number(moduloGroupId),
+    checkout: built.checkout,
+    rules: built.rules,
+    payer: built.payer,
+    payload: built.payload,
+  };
+}
+
+/** Compatibilidad retroactiva: construye request legacy para `/api/auth/sso-delegate`. */
+function buildSsoDelegateRequest({ flow = 'rcv', state, meta = {}, policy, checkoutInfo, allowedPayers = null }) {
+  const built = buildCheckoutPayload({ flow, state, meta, policy, checkoutInfo, allowedPayers });
+  return {
+    target: 'pagos',
+    cproductor: built.cproductor,
+    canal: built.canal,
+    metadata: {
+      cproductor: built.cproductor,
+      canal: built.canal,
+      checkout: built.checkout,
+      rules: built.rules,
+      payer: built.payer,
+      payload: built.payload,
     },
   };
 }
@@ -341,16 +473,22 @@ function rewriteRedirectUrlIfLocal(redirectUrl, publicOriginHint) {
     if (!targetBase) return redirectUrl;
 
     const baseParsed = new URL(targetBase);
+    const origPort = parsed.port;
     parsed.protocol = baseParsed.protocol;
     parsed.host = baseParsed.host;
+    if (baseParsed.pathname && baseParsed.pathname !== '/' && (!parsed.pathname || parsed.pathname === '/')) {
+      parsed.pathname = baseParsed.pathname;
+    } else if (!configuredPublic && origPort === '5184' && (!parsed.pathname || parsed.pathname === '/')) {
+      parsed.pathname = '/pagos/';
+    }
     return parsed.toString();
   } catch {
     return redirectUrl;
   }
 }
 
-async function createNexusPaymentSession(ssoBody, { publicOriginHint } = {}) {
-  const apiKey = getNexusSsoApiKey();
+async function createNexusPaymentSession(checkoutLinkBody, { publicOriginHint, httpClient = axios } = {}) {
+  const apiKey = getNexusApiKey();
   if (!apiKey) {
     const err = new Error('NEXUS_API_KEY no configurada en emision-api para generar enlaces de pago.');
     err.code = 'NEXUS_API_KEY_MISSING';
@@ -359,10 +497,10 @@ async function createNexusPaymentSession(ssoBody, { publicOriginHint } = {}) {
   }
 
   let lastErr = null;
-  for (const base of getNexusSsoBaseUrls()) {
-    const url = `${base}/api/auth/sso-delegate`;
+  for (const base of getNexusBaseUrls()) {
+    const url = `${base}/api/flow/checkout-link`;
     try {
-      const res = await axios.post(url, ssoBody, {
+      const res = await httpClient.post(url, checkoutLinkBody, {
         headers: {
           'Content-Type': 'application/json',
           'x-api-key': apiKey,
@@ -371,18 +509,22 @@ async function createNexusPaymentSession(ssoBody, { publicOriginHint } = {}) {
         validateStatus: () => true,
       });
 
-      if (res.status >= 200 && res.status < 300 && res.data?.redirect_url) {
+      const bodyData = res.data && typeof res.data === 'object' ? res.data : null;
+      const checkoutUrl = bodyData?.data?.checkoutUrl || bodyData?.checkoutUrl || bodyData?.redirect_url;
+      if (res.status >= 200 && res.status < 300 && typeof checkoutUrl === 'string' && checkoutUrl.trim()) {
         return {
-          redirect_url: rewriteRedirectUrlIfLocal(res.data.redirect_url, publicOriginHint),
-          empresa: res.data.empresa,
-          modulo: res.data.modulo,
+          redirect_url: rewriteRedirectUrlIfLocal(checkoutUrl.trim(), publicOriginHint),
+          sid: bodyData?.data?.sid || null,
+          pagosModule: bodyData?.data?.pagosModule || null,
         };
       }
 
-      const msg = res.data?.message || `Nexus HTTP ${res.status}`;
+      const msg = res.status >= 200 && res.status < 300
+        ? 'Respuesta inválida de Nexus checkout-link (sin checkoutUrl).'
+        : (bodyData?.message || `Nexus HTTP ${res.status}`);
       lastErr = new Error(msg);
       lastErr.httpStatus = res.status >= 400 && res.status < 500 ? res.status : 502;
-      lastErr.code = res.data?.code || 'NEXUS_SSO_DELEGATE_ERROR';
+      lastErr.code = bodyData?.code || 'NEXUS_CHECKOUT_LINK_ERROR';
       // 4xx es error de validación/permiso, no reintentar en fallback local
       if (res.status >= 400 && res.status < 500) break;
     } catch (err) {
@@ -390,16 +532,20 @@ async function createNexusPaymentSession(ssoBody, { publicOriginHint } = {}) {
     }
   }
 
-  const out = lastErr instanceof Error ? lastErr : new Error('No se pudo conectar con Nexus sso-delegate.');
+  const out = lastErr instanceof Error ? lastErr : new Error('No se pudo conectar con Nexus checkout-link.');
   if (!out.httpStatus) out.httpStatus = 502;
-  if (!out.code) out.code = 'NEXUS_SSO_DELEGATE_ERROR';
+  if (!out.code) out.code = 'NEXUS_CHECKOUT_LINK_ERROR';
   throw out;
 }
 
 module.exports = {
+  getNexusApiKey,
   getNexusSsoApiKey,
+  getNexusBaseUrls,
   allowsEmitPendingServer,
   computeFirstInstallmentCheckout,
+  resolveCheckoutFlowContext,
+  buildCheckoutLinkRequest,
   buildSsoDelegateRequest,
   createNexusPaymentSession,
   resolveAllowedPayersIfRestricted,
