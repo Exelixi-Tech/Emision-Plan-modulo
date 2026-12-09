@@ -5,6 +5,7 @@ import { fetchFuneralHealthQuestions, saveFuneralHealthAnswers, type HealthQuest
 import { FREC_LABELS, getSessionId } from '../lib/personas-health';
 import {
   consultarCuestionario,
+  estadoCuestionario,
   cproductoConsultable,
   cuestionarioExtra,
   insuredsParaCuestionario,
@@ -32,6 +33,8 @@ export function useCuestionarioOptIn({ cplan, cproducto, cramo, enabled, frecuen
   const activo = enabled && Boolean(cplan) && cproductoConsultable(cproducto);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const enCurso = useRef(false);
   const [questions, setQuestions] = useState<HealthQuestion[]>([]);
   const continuarRef = useRef<ContinuarConExtra | null>(null);
 
@@ -49,12 +52,30 @@ export function useCuestionarioOptIn({ cplan, cproducto, cramo, enabled, frecuen
    * `override`: para flujos donde el plan se conoce justo antes de avanzar (cotización RCV) y el
    * estado de React aún no se actualizó.
    */
-  async function gate(continuar: ContinuarConExtra, override?: { cplan?: string; cramo?: number }): Promise<void> {
+  async function gate(
+    continuar: ContinuarConExtra,
+    override?: { cplan?: string; cramo?: number },
+    /** true = el flujo ya está en "busy" (cotización RCV): se puede esperar la consulta (máx. 2,5 s). */
+    esperar = false,
+  ): Promise<void> {
     const c = override
       ? { cplan: String(override.cplan ?? ''), cproducto: String(cproducto ?? ''), cramo: override.cramo ?? cramo }
       : consulta;
     if (!enabled || !c.cplan || !cproductoConsultable(c.cproducto)) return continuar();
-    const qs = await consultar(c);
+    if (enCurso.current) return; // reentrada mientras se espera la consulta: se ignora
+    let qs: HealthQuestion[];
+    const st = estadoCuestionario(c);
+    if (st.estado === 'listo') {
+      qs = st.preguntas;
+    } else if (st.estado === 'pendiente' || esperar) {
+      enCurso.current = true;
+      setChecking(true);
+      try { qs = await consultar(c); } finally { enCurso.current = false; setChecking(false); }
+    } else {
+      // Sin dato (nunca consultado o fallo vencido): nunca se espera en el clic; se reintenta en segundo plano.
+      void consultar(c);
+      return continuar();
+    }
     if (qs.length === 0) return continuar();
     if (override) setConsultaGate(c);
     continuarRef.current = continuar;
@@ -108,5 +129,5 @@ export function useCuestionarioOptIn({ cplan, cproducto, cramo, enabled, frecuen
         })
       : null;
 
-  return { gate, modal };
+  return { gate, modal, checking };
 }

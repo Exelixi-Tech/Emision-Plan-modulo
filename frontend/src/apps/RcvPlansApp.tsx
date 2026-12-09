@@ -91,13 +91,15 @@ export default function RcvPlansApp() {
   function handleEmitPaymentLink() {
     if (!ensureProductorSelected()) return;
     if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
-    const snap = useWizardStore.getState();
-    void cuestionario.gate((extra) => deferredLink.emitAndCreateLink({
-      plan: selectedPlan!.cplan,
+    void cuestionario.gate((extra) => {
+      const snap = useWizardStore.getState();
+      return deferredLink.emitAndCreateLink({
+      plan: snap.selectedPlan?.cplan ?? selectedPlan!.cplan,
       frecuencia: snap.rcv?.frecuencia || 'A',
       ndias: snap.rcv?.ndias,
       ...(extra ? { extraState: extra } : {}),
-    }).then(() => undefined));
+    }).then(() => undefined);
+    });
   }
 
   return (
@@ -117,6 +119,7 @@ export default function RcvPlansApp() {
       hideContinuar={tarjetaAuto}
       showEmitPaymentLink={!cotizador && !tarjetaAuto && !shouldUseTarjetaPublicApi() && deferredLink.canGenerate}
       onEmitPaymentLink={handleEmitPaymentLink}
+      continuarBusy={cuestionario.checking}
       emitPaymentLinkBusy={deferredLink.busy}
       deferredLinkResult={deferredLink.cardNode}
     >

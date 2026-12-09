@@ -74,12 +74,14 @@ export default function PatrimonialPlansApp() {
   function handleEmitPaymentLink() {
     if (!ensureProductorSelected()) return;
     if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
-    const snap = useWizardStore.getState();
-    void cuestionario.gate((extra) => deferredLink.emitAndCreateLink({
-      plan: selectedPlan!.cplan,
+    void cuestionario.gate((extra) => {
+      const snap = useWizardStore.getState();
+      return deferredLink.emitAndCreateLink({
+      plan: snap.selectedPlan?.cplan ?? selectedPlan!.cplan,
       frecuencia: snap.rcv?.frecuencia || 'A',
       ...(extra ? { extraState: extra } : {}),
-    }).then(() => undefined));
+    }).then(() => undefined);
+    });
   }
 
   return (
@@ -96,6 +98,7 @@ export default function PatrimonialPlansApp() {
       continuarLabel={cotizador ? 'Ver cotización' : undefined}
       showEmitPaymentLink={!cotizador && deferredLink.canGenerate}
       onEmitPaymentLink={handleEmitPaymentLink}
+      continuarBusy={cuestionario.checking}
       emitPaymentLinkBusy={deferredLink.busy}
       deferredLinkResult={deferredLink.cardNode}
     >
