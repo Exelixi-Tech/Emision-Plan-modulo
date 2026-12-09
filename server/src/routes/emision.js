@@ -18,6 +18,7 @@ const { clasificarDiligencia } = require('../services/diligenciaService');
 const { archiveExpedienteAfterEmit } = require('../services/expedienteArchive');
 const { registerIssuedPolicy } = require('../services/nexusEmisionFeed');
 const { registrarPendiente } = require('../services/postEmisionPendiente');
+const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
 
 const { handleEmit: handlePatrimonialEmit, handleQuote: handlePatrimonialQuote } = require('./patrimonial');
 
@@ -359,6 +360,79 @@ router.post('/policies/emit', async (req, res) => {
     });
   } catch (err) {
     return _send(res, err, 'emit');
+  }
+});
+
+/**
+ * Activa un recibo pendiente en Sis2000 tras pago diferido (enlace SSO de Pagos).
+ */
+router.post('/policies/activate-receipt', async (req, res) => {
+  try {
+    const { cnpoliza, cnrecibo, paymentCapture, mpagoFallback } = req.body || {};
+    const cleanRecibo = String(cnrecibo || '').trim();
+    if (!cleanRecibo) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_RECIBO',
+        message: 'cnrecibo es obligatorio para activar el recibo.',
+      });
+    }
+    if (!paymentCapture || typeof paymentCapture !== 'object') {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_PAYMENT_CAPTURE',
+        message: 'paymentCapture es obligatorio para activar el recibo.',
+      });
+    }
+
+    const metadata = {};
+    const url_ingreso_caja = await resolveIngresoCajaAfterPayment(
+      { paymentVerified: true, paymentCapture },
+      { cnrecibo: cleanRecibo, mpagoFallback: Number(mpagoFallback || 0), metadata },
+    );
+
+    if (metadata.collectionError) {
+      try {
+        const { registrarPendiente: regPend } = require('../services/postEmisionPendiente');
+        regPend({
+          flujo: 'payment_link',
+          step: 'cobro_error',
+          error: metadata.collectionError,
+          state: { paymentVerified: true, paymentCapture },
+          cnpoliza: cnpoliza || undefined,
+          cnrecibo: cleanRecibo,
+        });
+      } catch {
+        /* postEmisionPendiente es opcional según rama */
+      }
+      return res.status(502).json({
+        success: false,
+        code: 'COLLECTION_ACTIVATE_ERROR',
+        message: metadata.collectionError,
+      });
+    }
+
+    if (metadata.collectionSkipped) {
+      return res.status(400).json({
+        success: false,
+        code: 'COLLECTION_SKIPPED',
+        message: `No se pudo activar el recibo (${metadata.collectionSkipped}).`,
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      cnpoliza: cnpoliza || null,
+      cnrecibo: cleanRecibo,
+      url_ingreso_caja: url_ingreso_caja || null,
+      collection: metadata.collection || null,
+    });
+  } catch (err) {
+    return res.status(err.httpStatus || 500).json({
+      success: false,
+      code: err.code || 'ACTIVATE_RECEIPT_ERROR',
+      message: err.message || 'Error al activar el recibo.',
+    });
   }
 });
 

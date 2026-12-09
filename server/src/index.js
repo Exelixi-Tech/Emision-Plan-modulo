@@ -26,6 +26,7 @@ const patrimonialRoutes = require('./routes/patrimonial');
 const patrimonialSubmissionRoutes = require('./routes/patrimonialSubmission');
 const revisionPanelRoutes = require('./routes/revisionPanel');
 const postEmisionRoutes = require('./routes/postEmision');
+const paymentLinksRoutes = require('./routes/paymentLinks');
 const nexusAuth      = require('./middleware/nexusAuth');
 const { reportExpressError } = require('./services/monitorReporter');
 const { runReintentoSweep, reintentoHabilitado } = require('./services/postEmisionReintento');
@@ -77,6 +78,8 @@ app.use('/api/patrimonial', nexusAuth, patrimonialRoutes);
 app.use('/api/patrimonial', nexusAuth, patrimonialSubmissionRoutes);
 // Emisión genérica Exélixi (product-builder → nest-api product-emission)
 app.use('/api/exelixi', nexusAuth, exelixiRoutes);
+// Emisión pendiente + generación de enlace de pago diferido
+app.use('/api/payment-links', nexusAuth, paymentLinksRoutes);
 // Cotizaciones y emisiones La Mundial
 app.use('/api', nexusAuth, emisionRoutes);
 

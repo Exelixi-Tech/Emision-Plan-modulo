@@ -5,6 +5,7 @@ import { toast } from '../store/toastStore';
 import { EmissionPlanShell } from './EmissionPlanShell';
 import { CheckCircle, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/ui/Button';
+import { useDeferredPaymentLink } from '../hooks/useDeferredPaymentLink';
 
 /**
  * Paso 4 — Plan con Proveedor de Servicio.
@@ -19,16 +20,17 @@ export default function ProveedorPlansApp() {
   } = useWizardStore();
 
   const [confirmed, setConfirmed] = useState(false);
+  const deferredLink = useDeferredPaymentLink('proveedor');
 
-  function handleContinuar() {
+  function validateProveedorSelection() {
     if (!selectedPlan) {
       toast.warning('Plan requerido', 'Por favor selecciona un plan para continuar.');
-      return;
+      return null;
     }
 
     if (!cproveedor) {
       toast.warning('Proveedor requerido', 'Por favor selecciona un proveedor de servicio.');
-      return;
+      return null;
     }
 
     const snap = useWizardStore.getState();
@@ -36,7 +38,7 @@ export default function ProveedorPlansApp() {
     const quoteMatchesPlan = String(snap.quoteVehicleSignature ?? '').includes(`:${selectedPlan.cplan}|`);
     if (snap.quoteState === 'loading') {
       toast.warning('Cotización en proceso', 'Por favor espera mientras calculamos la prima...', 3000);
-      return;
+      return null;
     }
     if (snap.quoteState !== 'ready' || !snap.quote || !quoteMatchesPlan) {
       toast.warning(
@@ -44,13 +46,20 @@ export default function ProveedorPlansApp() {
         snap.quoteError?.trim() || 'No pudimos obtener la tarifa de este plan. Revisa los datos de los asegurados.',
         6000,
       );
-      return;
+      return null;
     }
 
     if (!snap.funeral.aceptaTerminos) {
       toast.warning('Términos y condiciones', 'Debes aceptar los términos y condiciones para continuar.');
-      return;
+      return null;
     }
+
+    return snap;
+  }
+
+  function handleContinuar() {
+    const snap = validateProveedorSelection();
+    if (!snap || !selectedPlan) return;
 
     toast.success(
       '¡Plan y Proveedor listos!',
@@ -74,6 +83,25 @@ export default function ProveedorPlansApp() {
     }
   }
 
+  function handleEmitPaymentLink() {
+    const snap = validateProveedorSelection();
+    if (!snap || !selectedPlan) return;
+    void deferredLink.emitAndCreateLink({
+      plan: selectedPlan.cplan,
+      frecuencia: snap.funeral?.frecuencia || 'A',
+      extraState: {
+        cproveedor: String(cproveedor),
+        xproveedor,
+        cplan_proveedor: snap.cplan_proveedor,
+        cramo_proveedor: snap.cramo_proveedor,
+        cclave_num: snap.cclave_num,
+        itiposerv: snap.itiposerv,
+        selectedProveedor: snap.selectedProveedor,
+        selectedPlan,
+      },
+    });
+  }
+
   return (
     <>
       <EmissionPlanShell
@@ -83,6 +111,10 @@ export default function ProveedorPlansApp() {
         helpSubject="Suscripción Proveedor - Soporte"
         onContinuar={handleContinuar}
         continuarLabel="Confirmar y Continuar"
+        showEmitPaymentLink={deferredLink.canGenerate}
+        onEmitPaymentLink={handleEmitPaymentLink}
+        emitPaymentLinkBusy={deferredLink.busy}
+        deferredLinkResult={deferredLink.cardNode}
       >
         <ProveedorStep />
 

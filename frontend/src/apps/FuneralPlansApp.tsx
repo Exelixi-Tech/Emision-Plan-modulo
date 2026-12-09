@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FuneralPlansStep, resolvePersonasProductLabel } from '../features/plans/FuneralPlansStep';
 import { FuneralHealthModal } from '../features/plans/FuneralHealthModal';
 import { FuneralSubmissionPending } from '../features/plans/FuneralSubmissionPending';
@@ -17,6 +17,7 @@ import {
 import { EmissionPlanShell } from './EmissionPlanShell';
 import { isFuneralInsuredComplete } from '../features/plans/FuneralInsuredsEditor';
 import { syncTitularFromTomador } from '../lib/funeral-sync';
+import { useDeferredPaymentLink } from '../hooks/useDeferredPaymentLink';
 
 const FREC_LABELS: Record<string, string> = {
   M: 'Pago mensual',
@@ -139,6 +140,8 @@ export default function FuneralPlansApp() {
   const [loadingQuestions, setLoadingQuestions] = useState(false);
   const [savingHealth, setSavingHealth] = useState(false);
   const [validatingEmit, setValidatingEmit] = useState(false);
+  const continueModeRef = useRef<'normal' | 'payment_link'>('normal');
+  const deferredLink = useDeferredPaymentLink('personas');
   const [pendingSubmission, setPendingSubmission] = useState<{
     id: string;
     scoreTotal: number;
@@ -228,7 +231,8 @@ export default function FuneralPlansApp() {
     toast.error('No se puede continuar', msg);
   }
 
-  async function handleContinuar() {
+  async function handleContinuar(mode: 'normal' | 'payment_link' = 'normal') {
+    continueModeRef.current = mode;
     if (pendingSubmission || (funeralSubmission && funeralSubmission.verdict !== 'emit')) {
       toast.warning('Solicitud en revisión', 'Esta solicitud ya fue enviada a mesa técnica. Un técnico te contactará.');
       return;
@@ -373,6 +377,23 @@ export default function FuneralPlansApp() {
       const verdict = (scoring as { verdict?: string }).verdict;
       const verdictMessage = (scoring as { verdictMessage?: string }).verdictMessage;
 
+      if (continueModeRef.current === 'payment_link' && (verdict === 'emit' || (directPay && checkoutPatch))) {
+        const nextMetadata = { ...(metadataCanal ?? {}), funeralSubmissionId: submission.id };
+        const nextFuneral = { ...funeral, ...mapHealthToFuneral(byInsured, questions) };
+        setMetadataCanal(nextMetadata);
+        await deferredLink.emitAndCreateLink({
+          plan: selectedPlan.cplan,
+          frecuencia: funeral.frecuencia || 'A',
+          extraState: {
+            funeral: nextFuneral,
+            metadataCanal: nextMetadata,
+            funeralSubmissionId: submission.id,
+            ...(sessionId !== 'standalone' ? { originSessionId: sessionId } : {}),
+          },
+        });
+        return;
+      }
+
       if (directPay && checkoutPatch && canAdvance) {
         // Verde / sin preguntas: solicitud aprobada sin correo. Se pasa a Pagos con los mismos
         // datos de cobro que el link (requirePayment): Pagos exige el pago antes de emitir.
@@ -425,9 +446,13 @@ export default function FuneralPlansApp() {
             : `Planes de ${productLabel} para proteger a tu grupo familiar.`
         }
         helpSubject={`Suscripción ${productLabel} - Soporte`}
-        onContinuar={() => { void handleContinuar(); }}
+        onContinuar={() => { void handleContinuar('normal'); }}
         hideContinuar={Boolean(pendingSubmission)}
-        continuarBusy={validatingEmit}
+        continuarBusy={validatingEmit && continueModeRef.current === 'normal'}
+        showEmitPaymentLink={!pendingSubmission && deferredLink.canGenerate}
+        onEmitPaymentLink={() => { void handleContinuar('payment_link'); }}
+        emitPaymentLinkBusy={deferredLink.busy || (validatingEmit && continueModeRef.current === 'payment_link')}
+        deferredLinkResult={deferredLink.cardNode}
       >
         <FuneralPlansStep hidePrice={hidePrice} />
       </EmissionPlanShell>
