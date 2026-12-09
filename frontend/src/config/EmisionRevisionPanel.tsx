@@ -42,6 +42,8 @@ type Submission = {
     tomador?: Record<string, unknown>;
     asegurado?: Record<string, unknown>;
     beneficiario?: Record<string, unknown>;
+                rcv?: { frecuencia?: string };
+                patrimoniales?: { frecuencia?: string };
                 funeral?: {
                   frecuencia?: string;
                   beneficiarios?: Record<string, unknown>[];
@@ -783,7 +785,7 @@ function CompactSummaryCard({
           <div>
             <dt className="text-[9px] font-bold text-slate-400 uppercase">Frecuencia</dt>
             <dd className="font-semibold text-slate-800 mt-0.5">
-              {selected.snapshot?.funeral?.frecuencia || '—'}
+              {selected.snapshot?.funeral?.frecuencia || selected.snapshot?.rcv?.frecuencia || selected.snapshot?.patrimoniales?.frecuencia || '—'}
             </dd>
           </div>
           <div>
@@ -1075,13 +1077,8 @@ export function EmisionRevisionPanel() {
   }
 
   async function approve(id: string) {
-    // RCV / patrimoniales: Nexus arma el link de pago como funerario, así que aprobar desde aquí daría un
-    // cobro equivocado. Hasta ajustar Nexus (funeral-checkout-patch) solo se permite rechazar.
-    const producto = String(selected?.id === id ? (selected?.snapshot as { product?: string } | undefined)?.product ?? '' : '');
-    if (producto && producto !== 'funerario' && ['rcv', 'rcv-cotizacion', 'patrimoniales'].includes(producto)) {
-      setError('Las solicitudes de RCV y patrimoniales aún no se pueden aprobar desde este panel (el enlace de pago de Nexus es solo de personas). Contacta a TI.');
-      return;
-    }
+    // RCV, cotización RCV y patrimoniales: Nexus arma el cobro del producto desde la sesión original
+    // (requiere el despliegue de Nexus feat/mesa-aprobar-rcv-patrimonial antes que este panel).
     setActing(true);
     try {
       const res = await fetch(`${NEXUS_URL}/api/funeral-submissions/${id}/approve`, {
@@ -1176,7 +1173,7 @@ export function EmisionRevisionPanel() {
             <div className="min-w-0">
               <p className="text-[10px] font-bold tracking-[0.16em] text-[#E84F51] uppercase inline-flex items-center gap-1.5">
                 <ShieldCheck size={11} />
-                Mesa técnica · Funerario
+                Mesa técnica
               </p>
               <h1 className="font-display text-lg md:text-xl text-[#0F1A5A] leading-tight">
                 Autorización de pólizas
