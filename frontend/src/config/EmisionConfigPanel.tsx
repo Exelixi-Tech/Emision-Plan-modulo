@@ -31,10 +31,16 @@ import {
   copiarPreguntas,
   copiarReglas,
   etiquetaRamo,
+  filtrarProductos,
+  opcionesCopiar,
+  opcionesProductos,
   opcionesRamos,
+  parseCatalogoProductos,
   parseNombres,
   parseProductoRamo,
+  type ProductoCatalogo,
   type ProductoRamoMap,
+  VALOR_OTRO,
 } from './scoringProductos';
 
 const ALL_PLAN_CODES = ['2', '3', '4', '5', '6', '7', '8', '9'];
@@ -145,6 +151,41 @@ export function EmisionConfigPanel() {
   const [productoNombres, setProductoNombres] = useState<Record<string, string>>({});
   const [nuevoProducto, setNuevoProducto] = useState({ cproducto: '', nombre: '', ramo: '' });
   const [copiarDe, setCopiarDe] = useState('');
+  const [catalogoProductos, setCatalogoProductos] = useState<ProductoCatalogo[]>([]);
+  const [busquedaProducto, setBusquedaProducto] = useState('');
+  const [productoSel, setProductoSel] = useState('');
+
+  // Lista de productos para el selector (solo lectura; si falla queda la escritura manual).
+  useEffect(() => {
+    if (producto !== 'funerario') return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const panelToken = new URL(window.location.href).searchParams.get('token')?.trim() || '';
+        const headers: Record<string, string> = { Accept: 'application/json' };
+        if (panelToken) headers.Authorization = `Bearer ${panelToken}`;
+        const qs = new URLSearchParams();
+        if (panelToken) qs.set('nexus_token', panelToken);
+        const res = await fetch(`${moduleApiBase()}/personas/productos-scoring?${qs}`, { headers });
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled) setCatalogoProductos(parseCatalogoProductos(data?.productos));
+      } catch {
+        /* sin catálogo: queda «Otro código…» */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [producto]);
+
+  const opcionesProducto = opcionesProductos(catalogoProductos, productoRamo, productoNombres);
+  const onElegirProducto = (value: string) => {
+    setProductoSel(value);
+    if (!value || value === VALOR_OTRO) {
+      setNuevoProducto({ cproducto: '', nombre: '', ramo: '' });
+      return;
+    }
+    const o = opcionesProducto.find((x) => x.value === value);
+    setNuevoProducto({ cproducto: value, nombre: o?.nombre ?? '', ramo: o?.ramo ?? '' });
+  };
   const [avisoCopia, setAvisoCopia] = useState('');
   /** Reglas que ve el editor: Funerario usa las generales; otro ramo las suyas o, si no tiene, las generales. */
   const reglasRamoActivo =
@@ -332,6 +373,13 @@ export function EmisionConfigPanel() {
   const onAgregarProducto = () => {
     const r = agregarProducto(productoRamo, nuevoProducto.cproducto, nuevoProducto.ramo);
     if (!r) return;
+    // Producto de la lista cuyo ramo ya es fijo (Vida, AP, Salud, Funerario, Combinado): solo se abre su pestaña.
+    if (productoSel && productoSel !== VALOR_OTRO && r.producto !== '*' && r.ramo in RAMOS_FIJOS && nuevoProducto.ramo in RAMOS_FIJOS) {
+      setScoringRamo(r.ramo);
+      setProductoSel('');
+      setNuevoProducto({ cproducto: '', nombre: '', ramo: '' });
+      return;
+    }
     if (
       r.producto === '*' &&
       !window.confirm('Esto aplica el cuestionario a todos los productos que no tienen uno propio. ¿Continuar?')
@@ -345,6 +393,8 @@ export function EmisionConfigPanel() {
     healthQuestionsDirty.current = true;
     setScoringRamo(r.ramo);
     setNuevoProducto({ cproducto: '', nombre: '', ramo: '' });
+    setProductoSel('');
+    setBusquedaProducto('');
     setSaved(false);
   };
 
@@ -353,7 +403,10 @@ export function EmisionConfigPanel() {
     const origen = copiarDe;
     if (!origen || origen === scoringRamo) return;
     const listaOrigen = origen === '9' ? healthQuestions : (byRamo[origen] || []);
-    if (listaOrigen.length === 0) return;
+    if (listaOrigen.length === 0) {
+      setAvisoCopia(`«${etiquetaRamo(origen, productoRamo, productoNombres)}» no tiene preguntas guardadas para copiar.`);
+      return;
+    }
     if (
       (scoringRamo === '9' ? healthQuestions : (byRamo[scoringRamo] || [])).length > 0 &&
       !window.confirm('Este producto ya tiene preguntas. ¿Reemplazarlas por las copiadas?')
@@ -750,6 +803,29 @@ export function EmisionConfigPanel() {
                         </p>
                         <div className="flex flex-wrap items-end gap-2">
                           <div>
+                            <label className={lbl}>Producto (código o nombre)</label>
+                            <input
+                              className={inp}
+                              style={{ width: 150, marginBottom: 4 }}
+                              placeholder="Buscar…"
+                              value={busquedaProducto}
+                              onChange={(e) => setBusquedaProducto(e.target.value)}
+                            />
+                            <select
+                              className={inp}
+                              style={{ minWidth: 300 }}
+                              value={productoSel}
+                              onChange={(e) => onElegirProducto(e.target.value)}
+                            >
+                              <option value="">Elige un producto</option>
+                              {filtrarProductos(opcionesProducto, busquedaProducto).map((o) => (
+                                <option key={o.value} value={o.value}>{o.label}</option>
+                              ))}
+                              <option value={VALOR_OTRO}>Otro código…</option>
+                            </select>
+                          </div>
+                          {productoSel === VALOR_OTRO && (
+                          <div>
                             <label className={lbl}>Código de producto (o * = todos)</label>
                             <input
                               className={inp}
@@ -759,6 +835,7 @@ export function EmisionConfigPanel() {
                               onChange={(e) => setNuevoProducto((p) => ({ ...p, cproducto: e.target.value }))}
                             />
                           </div>
+                          )}
                           <div>
                             <label className={lbl}>Nombre (opcional)</label>
                             <input
@@ -781,7 +858,7 @@ export function EmisionConfigPanel() {
                           <button
                             type="button"
                             onClick={onAgregarProducto}
-                            disabled={!nuevoProducto.cproducto.trim()}
+                            disabled={!nuevoProducto.cproducto.trim() || !productoSel}
                             className="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-700 text-white disabled:opacity-40"
                           >
                             Agregar producto
@@ -799,10 +876,11 @@ export function EmisionConfigPanel() {
                               onChange={(e) => { setCopiarDe(e.target.value); setAvisoCopia(''); }}
                             >
                               <option value="">Elige un producto</option>
-                              {opcionesRamos(Object.keys(byRamo), productoRamo, productoNombres)
-                                .filter((o) => o.key !== scoringRamo)
-                                .filter((o) => (o.key === '9' ? healthQuestions : (byRamo[o.key] || [])).length > 0)
-                                .map((o) => (
+                              {opcionesCopiar(
+                                opcionesRamos(Object.keys(byRamo), productoRamo, productoNombres),
+                                scoringRamo,
+                                (k) => (k === '9' ? healthQuestions : (byRamo[k] || [])).length,
+                              ).map((o) => (
                                   <option key={o.key} value={o.key}>{o.label}</option>
                                 ))}
                             </select>

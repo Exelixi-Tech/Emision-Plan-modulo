@@ -148,3 +148,90 @@ export function armarPreguntasPorRamo<Q>(
   }
   return out;
 }
+
+// ── Selector de producto (lista en vez de código a mano) ─────────────────────
+
+/** Producto que devuelve GET /personas/productos-scoring. */
+export interface ProductoCatalogo {
+  cproducto: string;
+  nombre: string;
+  cramo?: string | number;
+}
+
+export const VALOR_TODOS = '*';
+export const VALOR_OTRO = '__otro__';
+
+export interface OpcionProducto {
+  value: string;
+  label: string;
+  nombre: string;
+  /** Ramo donde se guarda; vacío si se asigna al agregar (= código). */
+  ramo: string;
+}
+
+export function parseCatalogoProductos(raw: unknown): ProductoCatalogo[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ProductoCatalogo[] = [];
+  for (const p of raw as Array<Record<string, unknown>>) {
+    const cproducto = String(p?.cproducto ?? '').trim();
+    if (!/^\d+$/.test(cproducto)) continue;
+    out.push({ cproducto, nombre: String(p?.nombre ?? '').trim(), cramo: p?.cramo as string | number | undefined });
+  }
+  return out;
+}
+
+/**
+ * Opciones del selector de producto: «*», los productos del catálogo y los ya guardados en
+ * healthProductoRamo que no estén en el catálogo. Sin duplicados por código.
+ */
+export function opcionesProductos(
+  catalogo: ProductoCatalogo[],
+  productoRamo: ProductoRamoMap,
+  nombres: Record<string, string> = {},
+): OpcionProducto[] {
+  const out: OpcionProducto[] = [
+    { value: VALOR_TODOS, label: '* Todos los productos sin cuestionario propio', nombre: 'Todos los productos', ramo: productoRamo['*'] || '' },
+  ];
+  const vistos = new Set<string>([VALOR_TODOS]);
+  for (const p of catalogo) {
+    if (vistos.has(p.cproducto)) continue;
+    vistos.add(p.cproducto);
+    const nombre = nombres[p.cproducto] || p.nombre || '';
+    const ramoFijo = p.cramo != null && String(p.cramo) in RAMOS_FIJOS ? String(p.cramo) : '';
+    out.push({
+      value: p.cproducto,
+      label: nombre ? `${p.cproducto} · ${nombre}` : p.cproducto,
+      nombre,
+      ramo: productoRamo[p.cproducto] || ramoFijo,
+    });
+  }
+  for (const [cod, ramo] of Object.entries(productoRamo)) {
+    if (vistos.has(cod)) continue;
+    vistos.add(cod);
+    const nombre = nombres[cod] || '';
+    out.push({ value: cod, label: nombre ? `${cod} · ${nombre}` : cod, nombre, ramo });
+  }
+  return out;
+}
+
+/** Filtra por código o nombre (sin importar mayúsculas ni tildes). «*» siempre se conserva. */
+export function filtrarProductos(opciones: OpcionProducto[], texto: string): OpcionProducto[] {
+  const norm = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const q = norm(texto.trim());
+  if (!q) return opciones;
+  return opciones.filter((o) => o.value === VALOR_TODOS || norm(o.label).includes(q));
+}
+
+/**
+ * Orígenes para «Copiar preguntas desde…»: los 5 ramos fijos siempre, más los agregados con
+ * preguntas guardadas. Excluye solo el destino actual.
+ */
+export function opcionesCopiar(
+  opciones: OpcionRamo[],
+  destino: string,
+  contarPreguntas: (ramo: string) => number,
+): OpcionRamo[] {
+  return opciones.filter(
+    (o) => o.key !== destino && (ORDEN_RAMOS_FIJOS.includes(o.key) || contarPreguntas(o.key) > 0),
+  );
+}

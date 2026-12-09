@@ -30,6 +30,7 @@ const { resolveQuestionsForPlan } = require('../config/funeralHealthQuestions');
 const { registerPolicyProveedorViaNestApi } = require('../services/nestApiClient');
 const { reportRuntimeError } = require('../services/monitorReporter');
 const { productLabelFromMeta } = require('../config/healthQuestionsByRamo');
+const { listarProductosScoring } = require('../config/productosScoring');
 const { adjustPremiumByAnswers } = require('../lib/healthPremiumAdjust');
 const { classifyPersonasError } = require('../lib/personasErrorClass');
 
@@ -195,6 +196,21 @@ function mapAsegurado(a) {
   const xrif = String(a.xrif_asegurado ?? a.identificacion ?? '').replace(/\D/g, '');
   return { cparen, xrif_asegurado: xrif, nedad_asegurado: resolveNedadAsegurado(a) };
 }
+
+// ── GET /productos-scoring ──────────────────────────────────────────────────
+// Lista de solo lectura para el selector del panel de scoring (env + productos que traen los planes por ramo).
+router.get('/productos-scoring', async (req, res) => {
+  const meta = funeralCanalMeta(req);
+  const ramos = [1, 5, 7, 51];
+  const resultados = await Promise.allSettled(ramos.map((r) => fetchPlanesV2({ ...meta, cramo: r })));
+  const planes = resultados.flatMap((r, i) =>
+    r.status === 'fulfilled'
+      ? (r.value.planes || []).filter((p) => Number(p.cramo) === ramos[i])
+      : [],
+  );
+  res.set({ 'Cache-Control': 'no-store' });
+  return res.json({ success: true, productos: listarProductosScoring(process.env, planes) });
+});
 
 // ── GET /planes ─────────────────────────────────────────────────────────────
 router.get('/planes', async (req, res) => {
