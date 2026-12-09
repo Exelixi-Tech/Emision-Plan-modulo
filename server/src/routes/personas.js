@@ -25,6 +25,17 @@ const { resolveEntityContext } = require('../services/canalClient');
 const { isPersonasCplan, resolvePersonasCramo } = require('../lib/funerarioPlan');
 const { fetchPlanesV2 } = require('../services/planesClient');
 const { resolveQuestionsForPlan, cproductoEfectivo } = require('../config/funeralHealthQuestions');
+
+/**
+ * Mismo cproducto que usó el cliente al puntuar. Respaldo = cproducto del plan elegido (el cliente usa el del
+ * producto: vida 76, ap 78, ap79 79). Sin cproducto en metadata ni en el plan, el servidor no puede saber
+ * el producto del flujo: se deja vacío (resuelve por ramo del plan, como antes) en vez de forzar 'otro'.
+ */
+function cproductoParaEmision(meta, state) {
+  const respaldo = String(state?.selectedPlan?.cproducto ?? '').trim();
+  if (!String(meta?.cproducto ?? '').trim() && !respaldo) return '';
+  return cproductoEfectivo(meta, respaldo);
+}
 const { registerPolicyProveedorViaNestApi } = require('../services/nestApiClient');
 const { reportRuntimeError } = require('../services/monitorReporter');
 const { productLabelFromMeta } = require('../config/healthQuestionsByRamo');
@@ -565,7 +576,7 @@ router.post('/emision', async (req, res) => {
       empresaId: Number(req.empresa?.id ?? process.env.EMPRESA_ID ?? 1) || 1,
       metadata: meta0,
       cramo,
-      cproducto: cproductoEfectivo(meta0),
+      cproducto: cproductoParaEmision(meta0, state),
       selectedPlan: state.selectedPlan,
     });
     const premiumAdjust = await adjustPremiumByAnswers({
