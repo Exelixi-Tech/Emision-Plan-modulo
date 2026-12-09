@@ -518,7 +518,23 @@ async function createEmissionGeneralRisk(payload) {
   throw buildError(response.status, data, '/emit');
 }
 
+async function savePolicyObservacion({ cnpoliza, fanopol, fmespol, xobserva, cusuario }) {
+  const text = String(xobserva ?? '').trim().slice(0, 255);
+  if (!text) return { saved: false, skipped: true };
+  try {
+    const base = (process.env.LAMUNDIAL_CARDS_URL || process.env.LAMUNDIAL_EMISSION_URL || 'https://qaapisys2000.lamundialdeseguros.com').replace(/\/$/, '');
+    const response = await axios.post(base + '/api/v1/changes/poliza/observacion',
+      { cnpoliza, fanopol, fmespol, xobserva: text, cusuario }, { timeout: 5000 });
+    if (response.data?.status !== true) throw new Error('SysIP rechazó la observación');
+    return { saved: true };
+  } catch (error) {
+    console.warn('[Patrimonial] No se pudo guardar la observación:', error.message);
+    return { saved: false };
+  }
+}
+
 module.exports = {
+  savePolicyObservacion,
   getPlanesPatrimonial,
   quoteGeneralRisks,
   createEmissionGeneralRisk,

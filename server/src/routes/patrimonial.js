@@ -403,6 +403,17 @@ async function handleEmit(req, res) {
 
     // 3. Emite contra nest-api generalRisks
     const emitted = await patrimonialClient.createEmissionGeneralRisk(payload);
+    const obs = String(state?.patrimoniales?.observacion ?? state?.observacion ?? '').trim().slice(0, 255);
+    if (obs && emitted.cnpoliza) {
+      try {
+        await patrimonialClient.savePolicyObservacion({
+          cnpoliza: emitted.cnpoliza, fanopol: emitted.fanopol ?? emitted.lapso,
+          fmespol: emitted.fmespol ?? emitted.mes, xobserva: obs, cusuario: meta.cusuario,
+        });
+      } catch (error) {
+        console.warn('[Patrimonial] No se pudo guardar la observación:', error.message);
+      }
+    }
 
     // 4. Archiva expediente OCR
     await archiveExpedienteAfterEmit({

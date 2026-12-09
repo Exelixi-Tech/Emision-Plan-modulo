@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { ObservacionModal } from '../features/plans/ObservacionModal';
+import { useEffect, useState } from 'react';
 import { PatrimonialPlansStep } from '../features/plans/PatrimonialPlansStep';
 import { useWizardStore } from '../store/wizardStore';
 import { toast } from '../store/toastStore';
@@ -15,6 +16,7 @@ export default function PatrimonialPlansApp() {
   const {
     category, selectedPlan, quoteState, quote, goTo,
   } = useWizardStore();
+  const [observacionOpen, setObservacionOpen] = useState(false);
   const cotizador = isCotizadorFlow();
 
   useEffect(() => {
@@ -47,6 +49,18 @@ export default function PatrimonialPlansApp() {
 
     if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
 
+    const embarcaciones = String(meta.cproducto ?? '').trim().toUpperCase() === 'EMB'
+      || String(meta.xform ?? '').toLowerCase().includes('embarcacion');
+    const backoffice = shouldShowProductorSelector(meta) || String(meta.origen ?? '').toLowerCase() === 'backoffice';
+    const marketplace = String(meta.origen ?? meta.source ?? '').trim().toLowerCase() === 'marketplace';
+    if (embarcaciones && backoffice && !marketplace) {
+      setObservacionOpen(true);
+      return;
+    }
+    avanzar();
+  }
+
+  function avanzar() {
     toast.success(
       '¡Plan patrimonial seleccionado!',
       `Plan ${selectedPlan!.name} listo para emitir.`,
@@ -68,6 +82,15 @@ export default function PatrimonialPlansApp() {
       continuarLabel={cotizador ? 'Ver cotización' : undefined}
     >
       <PatrimonialPlansStep />
+      {observacionOpen && <ObservacionModal
+        initialValue={useWizardStore.getState().patrimoniales?.observacion ?? ''}
+        onClose={() => setObservacionOpen(false)}
+        onConfirm={observacion => {
+          useWizardStore.getState().setPatrimoniales({ observacion });
+          setObservacionOpen(false);
+          avanzar();
+        }}
+      />}
     </EmissionPlanShell>
   );
 }
