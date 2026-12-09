@@ -270,6 +270,7 @@ export interface FuneralData {
 
 /** Datos del bien asegurado (producto patrimoniales). */
 export interface PatrimonialesData {
+  observacion?: string;
   datosBien: string;
   tipo: string;
   descripcion: string;
