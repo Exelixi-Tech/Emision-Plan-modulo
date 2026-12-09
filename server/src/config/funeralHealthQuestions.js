@@ -189,6 +189,19 @@ function resolveHealthCramo(opts, meta) {
   return parseInt(process.env.LAMUNDIAL_RAMO_PERSON, 10) || 9;
 }
 
+/**
+ * Producto con el que se elige el cuestionario. Misma regla que FuneralPlansApp
+ * (questionnaireForPlan): si el SSO trae un nombre de producto que no es funerario y el
+ * cproducto viene vacío o es 57, el producto no está identificado ('otro') y no hereda el
+ * cuestionario de funerario. Así el cliente, la solicitud y la emisión puntúan igual.
+ */
+function cproductoEfectivo(meta, fallback) {
+  const label = String(meta?.xproducto ?? '').toLowerCase();
+  const cproducto = String(meta?.cproducto ?? fallback ?? '').trim();
+  if (label && !label.includes('funer') && (!cproducto || cproducto === '57')) return 'otro';
+  return cproducto;
+}
+
 async function resolveQuestionsForPlan(cplan, opts = {}) {
   const { resolveCanalKey, pickHealthQuestionsForCanal } = require('../lib/canalKey');
   // Como RCV: la config es por empresa del JWT; canal opcional; fallback default.
@@ -386,4 +399,5 @@ module.exports = {
   filterQuestionsForPlan,
   stripOrphanShowIf,
   resolveQuestionsForPlan,
+  cproductoEfectivo,
 };

@@ -26,7 +26,7 @@ const { rechazoSinFotoFactura, alertarSiFaltaFactura } = require('../services/ta
 const { resolveEntityContext } = require('../services/canalClient');
 const { isPersonasCplan, resolvePersonasCramo } = require('../lib/funerarioPlan');
 const { fetchPlanesV2 } = require('../services/planesClient');
-const { resolveQuestionsForPlan } = require('../config/funeralHealthQuestions');
+const { resolveQuestionsForPlan, cproductoEfectivo } = require('../config/funeralHealthQuestions');
 const { fetchCatalogoProductos } = require('../services/productosCatalogoClient');
 const { registerPolicyProveedorViaNestApi } = require('../services/nestApiClient');
 const { reportRuntimeError } = require('../services/monitorReporter');
@@ -526,7 +526,7 @@ router.post('/emision', async (req, res) => {
       empresaId: Number(req.empresa?.id ?? process.env.EMPRESA_ID ?? 1) || 1,
       metadata: meta0,
       cramo,
-      cproducto: meta0.cproducto,
+      cproducto: cproductoEfectivo(meta0),
       selectedPlan: state.selectedPlan,
     });
     const premiumAdjust = await adjustPremiumByAnswers({
