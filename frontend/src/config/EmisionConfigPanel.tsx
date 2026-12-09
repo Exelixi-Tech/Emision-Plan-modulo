@@ -25,6 +25,9 @@ import {
 import ramoCatalog from './cuestionario-ramos.json';
 import {
   agregarProducto,
+  armarPreguntasPorRamo,
+  clavesRamoACargar,
+  RAMOS_FIJOS,
   copiarPreguntas,
   copiarReglas,
   etiquetaRamo,
@@ -48,15 +51,6 @@ type Tab = 'general' | 'preguntas' | 'conexion' | 'mapeador';
 
 /** Ramos con cuestionario y semáforo propios: 9 Funerario, 1 Vida, 5 AP, 7 Salud, 51 Combinado Familiar. */
 type RamoCuestionario = string;
-
-const RAMO_NOMBRES: Record<string, string> = {
-  '9': 'Funerario',
-  '1': 'Vida',
-  '5': 'Accidentes personales',
-  '7': 'Salud',
-  '51': 'Combinado Familiar',
-};
-
 
 interface ApiMapEntry {
   internalKey: string;
@@ -298,13 +292,8 @@ export function EmisionConfigPanel() {
       const mapaProductos = parseProductoRamo(config.healthProductoRamo);
       setProductoRamo(mapaProductos);
       setProductoNombres(parseNombres(config.healthProductoNombres));
-      // Los 5 ramos de siempre + cualquier ramo ya guardado o apuntado por un producto (el panel
-      // reescribe healthQuestionsByRamo completo: lo que no se cargue aquí se perdería al guardar).
-      const claves = new Set<string>(['1', '5', '9', '7', '51', ...Object.values(mapaProductos)]);
-      if (storedRamo && typeof storedRamo === 'object' && !Array.isArray(storedRamo)) {
-        for (const k of Object.keys(storedRamo)) if (/^d+$/.test(k)) claves.add(k);
-      }
-      for (const key of claves) {
+      // Fijos + ramos guardados + ramos apuntados por productos (el PUT reemplaza healthQuestionsByRamo entero).
+      for (const key of clavesRamoACargar(storedRamo, mapaProductos)) {
         const saved = storedRamo?.[key];
         const fallback = ramoSeed[key] ?? [];
         nextRamo[key] = enrichHealthQuestionScores(
@@ -333,20 +322,12 @@ export function EmisionConfigPanel() {
   const removeMapEntry = (idx: number) => { setApiMap(p => p.filter((_, i) => i !== idx)); setSaved(false); };
 
   /** Cuestionario de cada ramo para product_config.healthQuestionsByRamo (incluye Salud 7). */
-  const questionsByRamoPayload = (): Record<RamoCuestionario, HealthQuestionDraft[]> => {
-    const out: Record<RamoCuestionario, HealthQuestionDraft[]> = {
-      '1': cleanQuestions(byRamo['1'] || [], '1'),
-      '5': cleanQuestions(byRamo['5'] || [], '5'),
-      '7': cleanQuestions(byRamo['7'] || [], '7'),
-      '51': cleanQuestions(byRamo['51'] || [], '51'),
-      '9': cleanQuestions(scoringRamo === '9' ? healthQuestions : (byRamo['9'] || []), '9'),
-    };
-    // Ramos agregados desde el selector (o ya guardados): se envían completos para no borrarlos.
-    for (const [k, list] of Object.entries(byRamo)) {
-      if (!(k in out)) out[k] = cleanQuestions(list || [], k);
-    }
-    return out;
-  };
+  const questionsByRamoPayload = (): Record<RamoCuestionario, HealthQuestionDraft[]> =>
+    armarPreguntasPorRamo(
+      byRamo,
+      scoringRamo === '9' ? healthQuestions : (byRamo['9'] || []),
+      (lista, ramo) => cleanQuestions(lista, ramo),
+    );
 
   /** Mapa producto -> ramo para product_config (convive con healthQuestionsByRamo; nunca lo reemplaza). */
   const productoPayload = () => ({
@@ -358,7 +339,11 @@ export function EmisionConfigPanel() {
   const onAgregarProducto = () => {
     const r = agregarProducto(productoRamo, nuevoProducto.cproducto, nuevoProducto.ramo);
     if (!r) return;
-    const prod = nuevoProducto.cproducto.trim() === '*' ? '*' : nuevoProducto.cproducto.replace(/D/g, '');
+    if (
+      r.producto === '*' &&
+      !window.confirm('Esto aplica el cuestionario a todos los productos que no tienen uno propio. ¿Continuar?')
+    ) return;
+    const prod = r.producto;
     setProductoRamo(r.mapa);
     if (nuevoProducto.nombre.trim()) {
       setProductoNombres((prev) => ({ ...prev, [prod]: nuevoProducto.nombre.trim() }));
@@ -385,8 +370,11 @@ export function EmisionConfigPanel() {
     const reglasOrigen = origen === '9' ? scoringRules : (rulesByRamo[origen] ?? scoringRules);
     const reglas = copiarReglas(reglasOrigen);
     if (reglas && scoringRamo !== '9') setRulesByRamo((prev) => ({ ...prev, [scoringRamo]: reglas }));
+    const nombreOrigen = etiquetaRamo(origen, productoRamo, productoNombres);
     setAvisoCopia(
-      `Se copiaron ${copia.length} preguntas y el semáforo de ${etiquetaRamo(origen, productoRamo, productoNombres)}. Guarda para aplicar.`,
+      scoringRamo === '9'
+        ? `Se copiaron ${copia.length} preguntas de ${nombreOrigen}. El semáforo de Funerario no se copia. Guarda para aplicar.`
+        : `Se copiaron ${copia.length} preguntas y el semáforo de ${nombreOrigen}. Guarda para aplicar.`,
     );
     setCopiarDe('');
   };
@@ -536,7 +524,7 @@ export function EmisionConfigPanel() {
               ? {
                   healthQuestionsByCanal: byCanalPayload,
                   healthQuestionsByRamo: questionsByRamoPayload(),
-            ...productoPayload(),
+                  ...productoPayload(),
                   healthScoringRules: scoringRules,
                   healthScoringRulesByRamo: rulesByRamo,
                   ...(Object.keys(byCanalPayload).includes('default')
@@ -967,7 +955,7 @@ export function EmisionConfigPanel() {
                       planOptions={funeralPlanOptions}
                       plansLoading={funeralPlansLoading}
                       plansError={funeralPlansError}
-                      ramoName={RAMO_NOMBRES[scoringRamo]}
+                      ramoName={RAMOS_FIJOS[scoringRamo]}
                       seedQuestions={
                         scoringRamo === '9'
                           ? undefined

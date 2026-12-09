@@ -91,13 +91,13 @@ export function agregarProducto(
   actual: ProductoRamoMap,
   cproducto: string,
   ramo?: string,
-): { mapa: ProductoRamoMap; ramo: string } | null {
+): { mapa: ProductoRamoMap; ramo: string; producto: string } | null {
   const prod = cproducto.trim() === '*' ? '*' : cproducto.trim().replace(/\D/g, '');
   if (!prod) return null;
   const pedido = String(ramo ?? '').replace(/\D/g, '');
   const r = pedido || (prod === '*' ? '999' : prod);
   if (!(Number(r) > 0)) return null;
-  return { mapa: { ...actual, [prod]: String(Number(r)) }, ramo: String(Number(r)) };
+  return { mapa: { ...actual, [prod]: String(Number(r)) }, ramo: String(Number(r)), producto: prod };
 }
 
 interface PreguntaCopiable {
@@ -116,4 +116,35 @@ export function copiarPreguntas<Q extends PreguntaCopiable>(origen: Q[]): Q[] {
 /** Copia profunda de las reglas del semáforo (o null si no hay). */
 export function copiarReglas<R>(reglas: R | null | undefined): R | null {
   return reglas == null ? null : (JSON.parse(JSON.stringify(reglas)) as R);
+}
+
+/**
+ * Ramos cuyo cuestionario hay que cargar al abrir el panel: los fijos, los que apuntan los productos
+ * del mapa y todo ramo numérico ya guardado (el PUT reemplaza healthQuestionsByRamo completo).
+ */
+export function clavesRamoACargar(storedRamo: unknown, productoRamo: ProductoRamoMap): string[] {
+  const claves = new Set<string>([...ORDEN_RAMOS_FIJOS, ...Object.values(productoRamo)]);
+  if (storedRamo && typeof storedRamo === 'object' && !Array.isArray(storedRamo)) {
+    for (const k of Object.keys(storedRamo as Record<string, unknown>)) if (/^\d+$/.test(k)) claves.add(k);
+  }
+  return [...claves];
+}
+
+/**
+ * Payload de healthQuestionsByRamo: los 5 fijos (aunque estén vacíos) + todo ramo cargado.
+ * `listaFunerario` es la lista vigente del ramo 9 (puede venir del editor en pantalla).
+ */
+export function armarPreguntasPorRamo<Q>(
+  byRamo: Record<string, Q[]>,
+  listaFunerario: Q[],
+  limpiar: (lista: Q[], ramo: string) => Q[],
+): Record<string, Q[]> {
+  const out: Record<string, Q[]> = {};
+  for (const k of ORDEN_RAMOS_FIJOS) {
+    out[k] = limpiar(k === '9' ? listaFunerario : byRamo[k] || [], k);
+  }
+  for (const [k, list] of Object.entries(byRamo)) {
+    if (!(k in out)) out[k] = limpiar(list || [], k);
+  }
+  return out;
 }
