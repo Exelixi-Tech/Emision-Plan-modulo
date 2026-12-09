@@ -166,7 +166,10 @@ async function nexusAuth(req, res, next) {
         req.method === 'GET' &&
         (path === '/planes' ||
           path.endsWith('/planes') ||
-          /\/personas\/planes(\?|$)/.test(url));
+          /\/personas\/planes(\?|$)/.test(url) ||
+          // Lista de productos del selector de scoring (solo lectura).
+          path === '/productos-scoring' ||
+          /\/personas\/productos-scoring(\?|$)/.test(url));
       if (!isPlanesCatalog) {
         return res.status(403).json({
           success: false,
