@@ -54,6 +54,10 @@ export function useDeferredPaymentLink(flow: PaymentLinkFlow) {
   const persistedUrl: string | null =
     result?.paymentUrl
     ?? (typeof storeRecord.deferredPaymentUrl === 'string' ? storeRecord.deferredPaymentUrl : null);
+  const persistedCheckout =
+    result?.checkout
+    ?? (storeRecord.deferredPaymentCheckout as EmitPaymentLinkResponse['checkout'] | undefined)
+    ?? null;
 
   async function emitAndCreateLink(opts?: {
     extraState?: Record<string, unknown>;
@@ -89,6 +93,7 @@ export function useDeferredPaymentLink(flow: PaymentLinkFlow) {
         policy: res.policy,
         deferredPaymentLinkGenerated: true,
         deferredPaymentUrl: res.paymentUrl,
+        deferredPaymentCheckout: res.checkout,
       });
 
       if (res.paymentUrl) {
@@ -132,11 +137,13 @@ export function useDeferredPaymentLink(flow: PaymentLinkFlow) {
         policy: persistedPolicy,
         plan: snap.selectedPlan?.cplan,
         frecuencia: opts?.frecuencia,
+        sessionId: getCurrentSid(),
       });
       setResult(res);
       await window.__bridge?.save?.({
         deferredPaymentLinkGenerated: true,
         deferredPaymentUrl: res.paymentUrl,
+        deferredPaymentCheckout: res.checkout,
       });
       if (res.paymentUrl) {
         toast.success('Enlace regenerado', 'Nuevo enlace válido por ~1 hora.');
@@ -160,13 +167,13 @@ export function useDeferredPaymentLink(flow: PaymentLinkFlow) {
       policy: persistedPolicy,
       paymentUrl: persistedUrl,
       paymentLinkError: result?.paymentLinkError,
-      checkout: result?.checkout ?? null,
+      checkout: persistedCheckout,
       regenerating,
       onRegenerate: () => void handleRegenerate(),
       onNewQuote: handleNewQuote,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [persistedPolicy, persistedUrl, result?.paymentLinkError, result?.checkout, regenerating]);
+  }, [persistedPolicy, persistedUrl, result?.paymentLinkError, persistedCheckout, regenerating]);
 
   return {
     canGenerate,
