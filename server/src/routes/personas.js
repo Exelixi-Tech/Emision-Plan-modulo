@@ -563,7 +563,11 @@ router.post('/emision', async (req, res) => {
     const { payload, metadata } = personasMapper.buildEmissionPersonRequest(
       state,
       cotizacionBase,
-      { plan: cplan, frecuencia: ifrecuencia },
+      {
+        plan: cplan,
+        frecuencia: ifrecuencia,
+        gestor: personasMapper.resolvePersonasGestor(req.nexusMetadataToken),
+      },
     );
     if (vigencia) {
       payload.fdesde = vigencia.fdesde;
@@ -586,7 +590,7 @@ router.post('/emision', async (req, res) => {
 
     const meta = state.metadataCanal || {};
     console.log(
-      `[personas/emision] metadataCanal cproductor=${meta.cproductor ?? 'default'} cusuario=${meta.cusuario ?? 'default'} canal=${meta.canal ?? 'default'} cgestor_in=${meta.cgestor_in ?? 'none'} jwtKeys=${Object.keys(req.nexusMetadata || {}).join(',') || 'none'}`,
+      `[personas/emision] metadataCanal cproductor=${meta.cproductor ?? 'default'} cusuario=${meta.cusuario ?? 'default'} canal=${meta.canal ?? 'default'} cgestor=${payload.cgestor ?? 'none'} cscanalalt=${payload.cscanalalt ?? 'none'} jwtKeys=${Object.keys(req.nexusMetadata || {}).join(',') || 'none'}`,
     );
 
     const emitted = await personasClient.createEmissionPerson(payload);
