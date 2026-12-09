@@ -12,6 +12,10 @@ import {
   copiarReglas,
   etiquetaRamo,
   opcionesRamos,
+  filtrarProductos,
+  opcionesCopiar,
+  opcionesProductos,
+  parseCatalogoProductos,
   parseProductoRamo,
 } from './scoringProductos.ts';
 
@@ -104,4 +108,36 @@ test('armarPreguntasPorRamo: el ramo 60 y los fijos 1/5/7/9/51 llegan intactos a
 test('agregarProducto devuelve la clave normalizada del producto', () => {
   assert.equal(agregarProducto({}, 'P-60', '60')!.producto, '60');
   assert.equal(agregarProducto({}, ' * ')!.producto, '*');
+});
+
+test('opcionesProductos: «*», catálogo y guardados sin duplicar', () => {
+  const o = opcionesProductos(
+    [{ cproducto: '51', nombre: 'Combinado Familiar', cramo: 51 }, { cproducto: '60', nombre: 'Otro' }],
+    { '60': '60', '88': '88' },
+    { '88': 'Guardado' },
+  );
+  assert.deepEqual(o.map((x) => x.value), ['*', '51', '60', '88']);
+  assert.equal(o[1].label, '51 · Combinado Familiar');
+  assert.equal(o[1].ramo, '51');
+  assert.equal(o[3].label, '88 · Guardado');
+  assert.match(o[0].label, /Todos los productos sin cuestionario propio/);
+});
+
+test('filtrarProductos busca por código o nombre y conserva «*»', () => {
+  const o = opcionesProductos([{ cproducto: '51', nombre: 'Combinado Familiar' }, { cproducto: '76', nombre: 'Vida' }], {});
+  assert.deepEqual(filtrarProductos(o, 'combi').map((x) => x.value), ['*', '51']);
+  assert.deepEqual(filtrarProductos(o, '76').map((x) => x.value), ['*', '76']);
+  assert.equal(filtrarProductos(o, '').length, 3);
+});
+
+test('parseCatalogoProductos descarta códigos no numéricos', () => {
+  assert.deepEqual(parseCatalogoProductos([{ cproducto: '57', nombre: 'F' }, { cproducto: 'x' }, null]).map((p) => p.cproducto), ['57']);
+  assert.deepEqual(parseCatalogoProductos(undefined), []);
+});
+
+test('opcionesCopiar: 5 fijos siempre, extras solo con preguntas, sin el destino', () => {
+  const ops = opcionesRamos(['60', '70'], { '60': '60', '70': '70' });
+  const cuenta = (r: string) => (r === '60' ? 3 : 0);
+  assert.deepEqual(opcionesCopiar(ops, '7', cuenta).map((x) => x.key), ['9', '1', '5', '51', '60']);
+  assert.deepEqual(opcionesCopiar(ops, '60', cuenta).map((x) => x.key), ['9', '1', '5', '7', '51']);
 });
