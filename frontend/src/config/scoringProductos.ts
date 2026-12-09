@@ -158,6 +158,12 @@ export interface ProductoCatalogo {
   cramo?: string | number;
   /** Ramo real del plan en el catálogo (solo para mostrar). */
   ramoPlan?: string | number;
+  /** Distingue dos códigos con el mismo nombre (descripción del catálogo o plan). */
+  detalle?: string;
+  /** personas | rcv | patrimonial. */
+  tipo?: string;
+  /** false = el flujo de emisión de este producto no muestra el cuestionario. */
+  cuestionario?: boolean;
 }
 
 export const VALOR_TODOS = '*';
@@ -171,7 +177,12 @@ export interface OpcionProducto {
   ramo: string;
   /** Texto del ramo para mostrar (ej. «Vida» o «ramo 18»). */
   ramoTexto: string;
+  /** false = el flujo de emisión no muestra el cuestionario (aviso en la etiqueta). */
+  cuestionario: boolean;
 }
+
+export const AVISO_SIN_CUESTIONARIO = '(no muestra cuestionario al emitir)';
+const TIPO_TEXTO: Record<string, string> = { rcv: 'RCV', patrimonial: 'Patrimonial' };
 
 export function parseCatalogoProductos(raw: unknown): ProductoCatalogo[] {
   if (!Array.isArray(raw)) return [];
@@ -179,14 +190,23 @@ export function parseCatalogoProductos(raw: unknown): ProductoCatalogo[] {
   for (const p of raw as Array<Record<string, unknown>>) {
     const cproducto = String(p?.cproducto ?? '').trim();
     if (!/^\d+$/.test(cproducto)) continue;
-    out.push({ cproducto, nombre: String(p?.nombre ?? '').trim(), cramo: p?.cramo as string | number | undefined, ramoPlan: p?.ramoPlan as string | number | undefined });
+    out.push({
+      cproducto,
+      nombre: String(p?.nombre ?? '').trim(),
+      cramo: p?.cramo as string | number | undefined,
+      ramoPlan: p?.ramoPlan as string | number | undefined,
+      detalle: String(p?.detalle ?? '').trim() || undefined,
+      tipo: typeof p?.tipo === 'string' ? p.tipo : undefined,
+      cuestionario: p?.cuestionario === false ? false : undefined,
+    });
   }
   return out;
 }
 
 /** «nombre · código · ramo»; sin nombre queda «código · ramo». */
-export function etiquetaProducto(cod: string, nombre: string, ramoTexto: string): string {
-  return [nombre, cod, ramoTexto].filter(Boolean).join(' · ');
+export function etiquetaProducto(cod: string, nombre: string, ramoTexto: string, detalle = '', cuestionario = true): string {
+  const base = [nombre, detalle, cod, ramoTexto].filter(Boolean).join(' · ');
+  return cuestionario ? base : `${base} ${AVISO_SIN_CUESTIONARIO}`;
 }
 
 /**
@@ -199,7 +219,7 @@ export function opcionesProductos(
   nombres: Record<string, string> = {},
 ): OpcionProducto[] {
   const out: OpcionProducto[] = [
-    { value: VALOR_TODOS, label: '* Todos los productos sin cuestionario propio', nombre: 'Todos los productos', ramo: productoRamo['*'] || '', ramoTexto: '' },
+    { value: VALOR_TODOS, label: '* Todos los productos sin cuestionario propio', nombre: 'Todos los productos', ramo: productoRamo['*'] || '', ramoTexto: '', cuestionario: true },
   ];
   const vistos = new Set<string>([VALOR_TODOS]);
   for (const p of catalogo) {
@@ -207,14 +227,18 @@ export function opcionesProductos(
     vistos.add(p.cproducto);
     const nombre = nombres[p.cproducto] || p.nombre || '';
     const rp = String(p.ramoPlan ?? p.cramo ?? '').trim();
-    const ramoTexto = rp ? (RAMOS_FIJOS[rp] ?? `ramo ${rp}`) : '';
+    const ramoBase = rp ? (RAMOS_FIJOS[rp] ?? `ramo ${rp}`) : '';
+    const tipoTxt = p.tipo ? TIPO_TEXTO[p.tipo] : '';
+    const ramoTexto = tipoTxt && !(rp in RAMOS_FIJOS) ? [tipoTxt, ramoBase].filter(Boolean).join(' ') : ramoBase;
+    const cuestionario = p.cuestionario !== false;
     const ramoFijo = p.cramo != null && String(p.cramo) in RAMOS_FIJOS ? String(p.cramo) : '';
     out.push({
       value: p.cproducto,
-      label: etiquetaProducto(p.cproducto, nombre, ramoTexto),
+      label: etiquetaProducto(p.cproducto, nombre, ramoTexto, p.detalle, cuestionario),
       nombre,
       ramo: productoRamo[p.cproducto] || ramoFijo,
       ramoTexto,
+      cuestionario,
     });
   }
   for (const [cod, ramo] of Object.entries(productoRamo)) {
@@ -222,7 +246,7 @@ export function opcionesProductos(
     vistos.add(cod);
     const nombre = nombres[cod] || '';
     const ramoTexto = RAMOS_FIJOS[ramo] ?? `ramo ${ramo}`;
-    out.push({ value: cod, label: etiquetaProducto(cod, nombre, ramoTexto), nombre, ramo, ramoTexto });
+    out.push({ value: cod, label: etiquetaProducto(cod, nombre, ramoTexto), nombre, ramo, ramoTexto, cuestionario: true });
   }
   return out;
 }

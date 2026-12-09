@@ -27,6 +27,7 @@ const { resolveEntityContext } = require('../services/canalClient');
 const { isPersonasCplan, resolvePersonasCramo } = require('../lib/funerarioPlan');
 const { fetchPlanesV2 } = require('../services/planesClient');
 const { resolveQuestionsForPlan } = require('../config/funeralHealthQuestions');
+const { fetchCatalogoProductos } = require('../services/productosCatalogoClient');
 const { registerPolicyProveedorViaNestApi } = require('../services/nestApiClient');
 const { reportRuntimeError } = require('../services/monitorReporter');
 const { productLabelFromMeta } = require('../config/healthQuestionsByRamo');
@@ -201,7 +202,7 @@ function mapAsegurado(a) {
 // Lista de solo lectura para el selector del panel de scoring (env + productos que traen los planes por ramo).
 router.get('/productos-scoring', async (req, res) => {
   const meta = funeralCanalMeta(req);
-  const body = await construirProductosScoring(meta, fetchPlanesV2);
+  const body = await construirProductosScoring(meta, fetchPlanesV2, process.env, fetchCatalogoProductos);
   res.set({ 'Cache-Control': 'no-store' });
   return res.json(body);
 });
