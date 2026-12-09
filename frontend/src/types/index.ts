@@ -15,6 +15,7 @@ export type { DiligenciaState, TipoDiligencia } from '../lib/diligencia';
 export type ProductId = 'rcv' | 'funerario' | 'patrimoniales' | 'combinado_familiar' | 'proveedor' | 'vida' | 'ap' | 'ap79';
 
 export interface PatrimonialesData {
+  observacion?: string;
   datosBien: string;
   tipo: string;
   descripcion: string;
