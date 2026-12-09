@@ -12,6 +12,7 @@ import {
   copiarReglas,
   etiquetaRamo,
   opcionesRamos,
+  buscarProductos,
   filtrarProductos,
   opcionesCopiar,
   opcionesProductos,
@@ -117,9 +118,9 @@ test('opcionesProductos: «*», catálogo y guardados sin duplicar', () => {
     { '88': 'Guardado' },
   );
   assert.deepEqual(o.map((x) => x.value), ['*', '51', '60', '88']);
-  assert.equal(o[1].label, '51 · Combinado Familiar');
+  assert.equal(o[1].label, 'Combinado Familiar · 51 · Combinado Familiar');
   assert.equal(o[1].ramo, '51');
-  assert.equal(o[3].label, '88 · Guardado');
+  assert.equal(o[3].label, 'Guardado · 88 · ramo 88');
   assert.match(o[0].label, /Todos los productos sin cuestionario propio/);
 });
 
@@ -140,4 +141,23 @@ test('opcionesCopiar: 5 fijos siempre, extras solo con preguntas, sin el destino
   const cuenta = (r: string) => (r === '60' ? 3 : 0);
   assert.deepEqual(opcionesCopiar(ops, '7', cuenta).map((x) => x.key), ['9', '1', '5', '51', '60']);
   assert.deepEqual(opcionesCopiar(ops, '60', cuenta).map((x) => x.key), ['9', '1', '5', '7', '51']);
+});
+
+test('buscarProductos: sin texto devuelve todos (sin «*»), en orden', () => {
+  const o = opcionesProductos([{ cproducto: '51', nombre: 'Combinado Familiar', ramoPlan: 51 }, { cproducto: '76', nombre: 'Vida', ramoPlan: 1 }], {});
+  assert.deepEqual(buscarProductos(o, '').map((x) => x.value), ['51', '76']);
+  assert.deepEqual(buscarProductos(o, '   ').map((x) => x.value), ['51', '76']);
+  assert.equal(o[2].label, 'Vida · 76 · Vida');
+});
+
+test('buscarProductos: sin distinguir mayúsculas ni acentos, por nombre, código o ramo', () => {
+  const o = opcionesProductos([
+    { cproducto: '14', nombre: 'Salud Integral', ramoPlan: 7 },
+    { cproducto: '60', nombre: 'Protección Médica', ramoPlan: 60 },
+  ], {});
+  assert.deepEqual(buscarProductos(o, 'PROTECCION').map((x) => x.value), ['60']);
+  assert.deepEqual(buscarProductos(o, 'médica').map((x) => x.value), ['60']);
+  assert.deepEqual(buscarProductos(o, 'salud').map((x) => x.value), ['14']);
+  assert.deepEqual(buscarProductos(o, '14').map((x) => x.value), ['14']);
+  assert.deepEqual(buscarProductos(o, 'rcv'), []);
 });
