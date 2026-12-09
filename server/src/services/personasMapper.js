@@ -238,6 +238,21 @@ function parseCanalAltOptional(value) {
   return n;
 }
 
+/**
+ * Gestor para personas: SOLO de la metadata verificada del token (no del state ni
+ * del caché de actor). Acepta código compuesto de magestor (p. ej. 80080-2166-4563);
+ * descarta correos u otros formatos. Sin gestor → null (no se manda nada).
+ */
+function resolvePersonasGestor(tokenMeta) {
+  const m = tokenMeta && typeof tokenMeta === 'object' ? tokenMeta : {};
+  for (const raw of [m.cgestor, m.csubitem, m.cgestor_in]) {
+    if (raw == null) continue;
+    const v = String(raw).trim();
+    if (v && v.length <= 50 && /^[0-9A-Za-z-]+$/.test(v)) return v;
+  }
+  return null;
+}
+
 function parseMetric(v) {
   if (v == null || v === '') return null;
   const n = Number(String(v).replace(',', '.'));
@@ -299,7 +314,7 @@ function buildAseguradosForQuote(funeral = {}, extras = {}) {
  *
  * @param {object} state - wizardState (tomador, funeral, selectedPlan…).
  * @param {{ mprima:number, mprimaext:number, ptasa:number }} cotizacion
- * @param {{ plan?:string, frecuencia?:string, internalPolicyId?:string,
+ * @param {{ plan?:string, frecuencia?:string, gestor?:string, internalPolicyId?:string,
  *   fechaEmision?:string }} [overrides]
  */
 function buildEmissionPersonRequest(state, cotizacion, overrides = {}) {
@@ -326,6 +341,7 @@ function buildEmissionPersonRequest(state, cotizacion, overrides = {}) {
   const cusuario = metadata.cusuario ? parseInt(metadata.cusuario, 10) : undefined;
   const ccanalalt = parseCanalAltOptional(metadata.ccanalalt_in ?? metadata.ccanalalt);
   const cscanalalt = parseCanalAltOptional(metadata.cscanalalt_in ?? metadata.cscanalalt);
+  const cgestor = resolvePersonasGestor({ cgestor: overrides.gestor });
   const plan = overrides.plan || state.selectedPlan?.cplan || '';
   const frecuencia = overrides.frecuencia || funeral.frecuencia || 'M';
   const fecha_emision = overrides.fechaEmision || todayYmd();
@@ -396,6 +412,7 @@ function buildEmissionPersonRequest(state, cotizacion, overrides = {}) {
     ...(ctipocanal !== undefined ? { ctipocanal } : {}),
     ccanalalt,
     cscanalalt,
+    ...(cgestor ? { cgestor } : {}),
 
     // ── Asegurados (para el trigger de Sis2000) ─────────────────────────────────
     asegurados: asegurados.map((a, idx) => {
@@ -629,6 +646,7 @@ function faltantesRegistroProveedor(payload) {
 module.exports = {
   buildAseguradosForQuote,
   buildEmissionPersonRequest,
+  resolvePersonasGestor,
   buildValidateEmissionPersonRequest,
   validatePersonasIdentidades,
   buildRegisterPolicyProveedorRequest,
