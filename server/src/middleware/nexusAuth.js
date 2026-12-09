@@ -29,6 +29,11 @@ const jwt = require('jsonwebtoken');
 const { restoreMarketplaceActor } = require('../lib/marketplace-actor-cache');
 
 function done(req, _res, next) {
+  // Copia de la metadata verificada del token ANTES del caché de actor (personas
+  // lee el gestor solo de aquí; el caché puede inyectar el de otro usuario).
+  req.nexusMetadataToken = req.nexusMetadata && typeof req.nexusMetadata === 'object'
+    ? { ...req.nexusMetadata }
+    : {};
   try { restoreMarketplaceActor(req); } catch { /* ignore */ }
   return next();
 }
