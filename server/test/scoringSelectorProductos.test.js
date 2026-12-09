@@ -88,3 +88,27 @@ test('mapa apuntando al ramo de otro: producto 52 -> ramo 7 (copia sin duplicar 
   const r = await resolver('52', { ...cfgBase, healthProductoRamo: { 52: 7 } });
   assert.deepEqual(r.questions.map((q) => q.id), ['salud1']);
 });
+
+test('listarProductosScoring: env por defecto + productos de los planes, sin duplicar', () => {
+  const { listarProductosScoring } = require('../src/config/productosScoring');
+  const lista = listarProductosScoring({}, [
+    { cproducto: '51', cramo: 51, xproducto: 'Repetido' },
+    { cproducto: '60', cramo: 1, xproducto: 'Otro producto' },
+    { cramo: 1 },
+  ]);
+  const por = Object.fromEntries(lista.map((x) => [x.cproducto, x]));
+  assert.deepEqual(['14', '15', '51', '57', '60', '76', '78', '79'], lista.map((x) => x.cproducto));
+  assert.equal(por['51'].cramo, 51);
+  assert.equal(por['51'].nombre, 'Combinado Familiar (51)');
+  assert.equal(por['76'].cramo, 1);
+  assert.equal(por['60'].cramo, 60);
+  assert.equal(por['60'].nombre, 'Otro producto');
+});
+
+test('listarProductosScoring respeta las listas del .env', () => {
+  const { listarProductosScoring } = require('../src/config/productosScoring');
+  const lista = listarProductosScoring({ LAMUNDIAL_PRODUCTOS_VIDA: '76,77', LAMUNDIAL_PRODUCTOS_AP: 'x,80' });
+  assert.ok(lista.some((p) => p.cproducto === '77' && p.cramo === 1));
+  assert.ok(lista.some((p) => p.cproducto === '80' && p.cramo === 5));
+  assert.ok(!lista.some((p) => p.cproducto === 'x'));
+});
