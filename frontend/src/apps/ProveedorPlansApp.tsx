@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ProveedorStep } from '../features/plans/ProveedorStep';
 import { FuneralHealthModal } from '../features/plans/FuneralHealthModal';
 import { FuneralSubmissionPending } from '../features/plans/FuneralSubmissionPending';
@@ -26,6 +26,7 @@ import { EmissionPlanShell } from './EmissionPlanShell';
 import { CheckCircle, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import type { Plan } from '../types';
+import { useDeferredPaymentLink } from '../hooks/useDeferredPaymentLink';
 
 /**
  * Paso 4 — Plan con Proveedor de Servicio.
@@ -57,6 +58,8 @@ export default function ProveedorPlansApp() {
   const questionnaire = proveedorQuestionnaireRequest(metadataCanal, product);
 
   const [confirmed, setConfirmed] = useState(false);
+  const continueModeRef = useRef<'normal' | 'payment_link'>('normal');
+  const deferredLink = useDeferredPaymentLink('proveedor');
   const [healthModalOpen, setHealthModalOpen] = useState(false);
   const [healthQuestions, setHealthQuestions] = useState<HealthQuestion[]>([]);
   /** Plan al que corresponden `healthQuestions` ('' = sin consultar). */
@@ -163,20 +166,20 @@ export default function ProveedorPlansApp() {
     return qs;
   }
 
-  async function handleContinuar() {
+  function validateProveedorSelection() {
     if (pendingSubmission || (funeralSubmission && funeralSubmission.verdict !== 'emit')) {
       toast.warning('Solicitud en revisión', 'Esta solicitud ya fue enviada a mesa técnica. Un técnico te contactará.');
-      return;
+      return null;
     }
 
     if (!selectedPlan) {
       toast.warning('Plan requerido', 'Por favor selecciona un plan para continuar.');
-      return;
+      return null;
     }
 
     if (!cproveedor) {
       toast.warning('Proveedor requerido', 'Por favor selecciona un proveedor de servicio.');
-      return;
+      return null;
     }
 
     const snap = useWizardStore.getState();
@@ -184,7 +187,7 @@ export default function ProveedorPlansApp() {
     const quoteMatchesPlan = String(snap.quoteVehicleSignature ?? '').includes(`:${selectedPlan.cplan}|`);
     if (snap.quoteState === 'loading') {
       toast.warning('Cotización en proceso', 'Por favor espera mientras calculamos la prima...', 3000);
-      return;
+      return null;
     }
     if (snap.quoteState !== 'ready' || !snap.quote || !quoteMatchesPlan) {
       toast.warning(
@@ -192,13 +195,21 @@ export default function ProveedorPlansApp() {
         snap.quoteError?.trim() || 'No pudimos obtener la tarifa de este plan. Revisa los datos de los asegurados.',
         6000,
       );
-      return;
+      return null;
     }
 
     if (!snap.funeral.aceptaTerminos) {
       toast.warning('Términos y condiciones', 'Debes aceptar los términos y condiciones para continuar.');
-      return;
+      return null;
     }
+
+    return snap;
+  }
+
+  async function handleContinuar(mode: 'normal' | 'payment_link' = 'normal') {
+    continueModeRef.current = mode;
+    const snap = validateProveedorSelection();
+    if (!snap || !selectedPlan) return;
 
     setLoadingQuestions(true);
     let qs: HealthQuestion[];
@@ -215,7 +226,19 @@ export default function ProveedorPlansApp() {
     }
 
     if (qs.length === 0) {
-      setFuneral(proveedorHealthPatch(false));
+      const patch = proveedorHealthPatch(false);
+      setFuneral(patch);
+      if (mode === 'payment_link') {
+        await deferredLink.emitAndCreateLink({
+          plan: selectedPlan.cplan,
+          frecuencia: snap.funeral?.frecuencia || 'A',
+          extraState: {
+            ...proveedorAdvancePatch(selectedPlan),
+            funeral: { ...snap.funeral, ...patch },
+          },
+        });
+        return;
+      }
       await advanceSinCuestionario();
       return;
     }
@@ -284,6 +307,23 @@ export default function ProveedorPlansApp() {
       const verdict = (scoring as { verdict?: string }).verdict;
       const verdictMessage = (scoring as { verdictMessage?: string }).verdictMessage;
 
+      if (continueModeRef.current === 'payment_link' && (verdict === 'emit' || (directPay && checkoutPatch))) {
+        const nextMetadata = { ...(metadataCanal ?? {}), funeralSubmissionId: submission.id };
+        setMetadataCanal(nextMetadata);
+        await deferredLink.emitAndCreateLink({
+          plan: selectedPlan.cplan,
+          frecuencia: snap.funeral?.frecuencia || 'A',
+          extraState: {
+            ...proveedorAdvancePatch(plan),
+            funeral: { ...snap.funeral, ...health },
+            metadataCanal: nextMetadata,
+            funeralSubmissionId: submission.id,
+            ...(sessionId !== 'standalone' ? { originSessionId: sessionId } : {}),
+          },
+        });
+        return;
+      }
+
       if (directPay && checkoutPatch && canAdvance) {
         // Verde: a Pagos en la misma sesión con cobro obligatorio y los datos del proveedor.
         setMetadataCanal({ ...(metadataCanal ?? {}), funeralSubmissionId: submission.id });
@@ -326,6 +366,10 @@ export default function ProveedorPlansApp() {
     }
   }
 
+  function handleEmitPaymentLink() {
+    void handleContinuar('payment_link');
+  }
+
   return (
     <>
       <EmissionPlanShell
@@ -333,10 +377,14 @@ export default function ProveedorPlansApp() {
         title="Planes con Proveedor de Servicio"
         subtitle="Selecciona el plan que mejor se adapte a tus necesidades y elige tu proveedor de salud o asistencia."
         helpSubject="Suscripción Proveedor - Soporte"
-        onContinuar={() => { void handleContinuar(); }}
+        onContinuar={() => { void handleContinuar('normal'); }}
         continuarLabel="Confirmar y Continuar"
         hideContinuar={Boolean(pendingSubmission)}
-        continuarBusy={loadingQuestions}
+        continuarBusy={loadingQuestions && continueModeRef.current === 'normal'}
+        showEmitPaymentLink={!pendingSubmission && deferredLink.canGenerate}
+        onEmitPaymentLink={handleEmitPaymentLink}
+        emitPaymentLinkBusy={deferredLink.busy || ((loadingQuestions || savingHealth) && continueModeRef.current === 'payment_link')}
+        deferredLinkResult={deferredLink.cardNode}
       >
         <ProveedorStep hidePrice={hidePrice} />
 

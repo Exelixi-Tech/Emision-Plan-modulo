@@ -8,6 +8,7 @@ import { isCotizadorFlow } from '../lib/cotizador-flow';
 import { continueTarjetaToPagos, shouldUseTarjetaPublicApi } from '../lib/rcv-tarjeta-flow';
 import { EmissionPlanShell } from './EmissionPlanShell';
 import { getEffectiveSsoMetadata, shouldShowProductorSelector } from '../lib/productor-selector';
+import { useDeferredPaymentLink } from '../hooks/useDeferredPaymentLink';
 
 /**
  * Paso 4 — RCV únicamente.
@@ -30,26 +31,30 @@ export default function RcvPlansApp() {
     continueTarjetaToPagos();
   }, []);
   const handleTarjetaAutoFallback = useCallback(() => setTarjetaAuto(false), []);
+  const deferredLink = useDeferredPaymentLink('rcv');
 
   useEffect(() => {
     if (cotizador) goTo(4);
   }, [cotizador, goTo]);
 
+  function ensureProductorSelected(): boolean {
+    const meta = getEffectiveSsoMetadata();
+    if (!shouldShowProductorSelector(meta)) return true;
+    const snap = useWizardStore.getState();
+    const currentProductor = snap.rcv?.cproductor ?? snap.metadataCanal?.cproductor;
+    if (!currentProductor || String(currentProductor).trim() === '80080') {
+      toast.warning(
+        'Productor requerido',
+        'Selecciona el productor al que será asociada la póliza antes de continuar.',
+      );
+      return false;
+    }
+    return true;
+  }
+
   function handleContinuar() {
     if (cotizador) {
-      const meta = getEffectiveSsoMetadata();
-      if (shouldShowProductorSelector(meta)) {
-        const snap = useWizardStore.getState();
-        const currentProductor = snap.rcv?.cproductor ?? snap.metadataCanal?.cproductor;
-        if (!currentProductor || String(currentProductor).trim() === '80080') {
-          toast.warning(
-            'Productor requerido',
-            'Selecciona el productor al que será asociada la póliza antes de continuar.',
-          );
-          return;
-        }
-      }
-
+      if (!ensureProductorSelected()) return;
       if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
       const usd = quote?.mprimaext ?? quote?.mprima;
       toast.success(
@@ -72,6 +77,17 @@ export default function RcvPlansApp() {
     }
   }
 
+  function handleEmitPaymentLink() {
+    if (!ensureProductorSelected()) return;
+    if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
+    const snap = useWizardStore.getState();
+    void deferredLink.emitAndCreateLink({
+      plan: selectedPlan!.cplan,
+      frecuencia: snap.rcv?.frecuencia || 'A',
+      ndias: snap.rcv?.ndias,
+    });
+  }
+
   return (
     <EmissionPlanShell
       eyebrow={cotizador ? 'Paso 02 · Cotización' : undefined}
@@ -87,6 +103,10 @@ export default function RcvPlansApp() {
       onContinuar={handleContinuar}
       continuarLabel={cotizador ? 'Ver cotización' : undefined}
       hideContinuar={tarjetaAuto}
+      showEmitPaymentLink={!cotizador && !tarjetaAuto && !shouldUseTarjetaPublicApi() && deferredLink.canGenerate}
+      onEmitPaymentLink={handleEmitPaymentLink}
+      emitPaymentLinkBusy={deferredLink.busy}
+      deferredLinkResult={deferredLink.cardNode}
     >
       <PlansStep
         autoContinue={tarjetaAuto}
