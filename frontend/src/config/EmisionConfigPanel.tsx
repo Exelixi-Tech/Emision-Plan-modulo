@@ -23,6 +23,16 @@ import {
   type FuneralScoringRules,
 } from './FuneralScoringRulesEditor';
 import ramoCatalog from './cuestionario-ramos.json';
+import {
+  agregarProducto,
+  copiarPreguntas,
+  copiarReglas,
+  etiquetaRamo,
+  opcionesRamos,
+  parseNombres,
+  parseProductoRamo,
+  type ProductoRamoMap,
+} from './scoringProductos';
 
 const ALL_PLAN_CODES = ['2', '3', '4', '5', '6', '7', '8', '9'];
 const PANEL_CTX = readConfigPanelContext();
@@ -37,9 +47,9 @@ const FUNERARIO_SOLO_PREGUNTAS = true;
 type Tab = 'general' | 'preguntas' | 'conexion' | 'mapeador';
 
 /** Ramos con cuestionario y semáforo propios: 9 Funerario, 1 Vida, 5 AP, 7 Salud, 51 Combinado Familiar. */
-type RamoCuestionario = '9' | '1' | '5' | '7' | '51';
+type RamoCuestionario = string;
 
-const RAMO_NOMBRES: Record<RamoCuestionario, string> = {
+const RAMO_NOMBRES: Record<string, string> = {
   '9': 'Funerario',
   '1': 'Vida',
   '5': 'Accidentes personales',
@@ -135,6 +145,12 @@ export function EmisionConfigPanel() {
   /** Scoring no usa el SSO. Cada ramo tiene su lista en product_config.healthQuestionsByRamo. */
   const [scoringRamo, setScoringRamo] = useState<RamoCuestionario>('9');
   const [byRamo, setByRamo] = useState<Record<string, HealthQuestionDraft[]>>({});
+  /** Selector de productos: cproducto (o «*» = todos) -> ramo donde se guarda su cuestionario. */
+  const [productoRamo, setProductoRamo] = useState<ProductoRamoMap>({});
+  const [productoNombres, setProductoNombres] = useState<Record<string, string>>({});
+  const [nuevoProducto, setNuevoProducto] = useState({ cproducto: '', nombre: '', ramo: '' });
+  const [copiarDe, setCopiarDe] = useState('');
+  const [avisoCopia, setAvisoCopia] = useState('');
   /** Reglas que ve el editor: Funerario usa las generales; otro ramo las suyas o, si no tiene, las generales. */
   const reglasRamoActivo =
     scoringRamo === '9' ? scoringRules : (rulesByRamo[scoringRamo] ?? scoringRules);
@@ -271,7 +287,16 @@ export function EmisionConfigPanel() {
         | undefined;
       const ramoSeed = ramoCatalog as Partial<Record<RamoCuestionario, HealthQuestionDraft[]>>;
       const nextRamo: Record<string, HealthQuestionDraft[]> = {};
-      for (const key of ['1', '5', '9', '7', '51'] as const) {
+      const mapaProductos = parseProductoRamo(config.healthProductoRamo);
+      setProductoRamo(mapaProductos);
+      setProductoNombres(parseNombres(config.healthProductoNombres));
+      // Los 5 ramos de siempre + cualquier ramo ya guardado o apuntado por un producto (el panel
+      // reescribe healthQuestionsByRamo completo: lo que no se cargue aquí se perdería al guardar).
+      const claves = new Set<string>(['1', '5', '9', '7', '51', ...Object.values(mapaProductos)]);
+      if (storedRamo && typeof storedRamo === 'object' && !Array.isArray(storedRamo)) {
+        for (const k of Object.keys(storedRamo)) if (/^d+$/.test(k)) claves.add(k);
+      }
+      for (const key of claves) {
         const saved = storedRamo?.[key];
         const fallback = ramoSeed[key] ?? [];
         nextRamo[key] = enrichHealthQuestionScores(
@@ -300,13 +325,63 @@ export function EmisionConfigPanel() {
   const removeMapEntry = (idx: number) => { setApiMap(p => p.filter((_, i) => i !== idx)); setSaved(false); };
 
   /** Cuestionario de cada ramo para product_config.healthQuestionsByRamo (incluye Salud 7). */
-  const questionsByRamoPayload = (): Record<RamoCuestionario, HealthQuestionDraft[]> => ({
-    '1': cleanQuestions(byRamo['1'] || [], '1'),
-    '5': cleanQuestions(byRamo['5'] || [], '5'),
-    '7': cleanQuestions(byRamo['7'] || [], '7'),
-    '51': cleanQuestions(byRamo['51'] || [], '51'),
-    '9': cleanQuestions(scoringRamo === '9' ? healthQuestions : (byRamo['9'] || []), '9'),
+  const questionsByRamoPayload = (): Record<RamoCuestionario, HealthQuestionDraft[]> => {
+    const out: Record<RamoCuestionario, HealthQuestionDraft[]> = {
+      '1': cleanQuestions(byRamo['1'] || [], '1'),
+      '5': cleanQuestions(byRamo['5'] || [], '5'),
+      '7': cleanQuestions(byRamo['7'] || [], '7'),
+      '51': cleanQuestions(byRamo['51'] || [], '51'),
+      '9': cleanQuestions(scoringRamo === '9' ? healthQuestions : (byRamo['9'] || []), '9'),
+    };
+    // Ramos agregados desde el selector (o ya guardados): se envían completos para no borrarlos.
+    for (const [k, list] of Object.entries(byRamo)) {
+      if (!(k in out)) out[k] = cleanQuestions(list || [], k);
+    }
+    return out;
+  };
+
+  /** Mapa producto -> ramo para product_config (convive con healthQuestionsByRamo; nunca lo reemplaza). */
+  const productoPayload = () => ({
+    healthProductoRamo: productoRamo,
+    healthProductoNombres: productoNombres,
   });
+
+  /** Agrega un producto (o «*» = todos) al selector y lo deja elegido. */
+  const onAgregarProducto = () => {
+    const r = agregarProducto(productoRamo, nuevoProducto.cproducto, nuevoProducto.ramo);
+    if (!r) return;
+    const prod = nuevoProducto.cproducto.trim() === '*' ? '*' : nuevoProducto.cproducto.replace(/D/g, '');
+    setProductoRamo(r.mapa);
+    if (nuevoProducto.nombre.trim()) {
+      setProductoNombres((prev) => ({ ...prev, [prod]: nuevoProducto.nombre.trim() }));
+    }
+    setByRamo((prev) => (prev[r.ramo] ? prev : { ...prev, [r.ramo]: [] }));
+    healthQuestionsDirty.current = true;
+    setScoringRamo(r.ramo);
+    setNuevoProducto({ cproducto: '', nombre: '', ramo: '' });
+    setSaved(false);
+  };
+
+  /** «Copiar preguntas de…»: duplica preguntas y semáforo del ramo origen en el elegido. */
+  const onCopiarPreguntas = () => {
+    const origen = copiarDe;
+    if (!origen || origen === scoringRamo) return;
+    const listaOrigen = origen === '9' ? healthQuestions : (byRamo[origen] || []);
+    if (listaOrigen.length === 0) return;
+    if (
+      (scoringRamo === '9' ? healthQuestions : (byRamo[scoringRamo] || [])).length > 0 &&
+      !window.confirm('Este producto ya tiene preguntas. ¿Reemplazarlas por las copiadas?')
+    ) return;
+    const copia = copiarPreguntas(listaOrigen);
+    onHealthQuestionsChange(copia);
+    const reglasOrigen = origen === '9' ? scoringRules : (rulesByRamo[origen] ?? scoringRules);
+    const reglas = copiarReglas(reglasOrigen);
+    if (reglas && scoringRamo !== '9') setRulesByRamo((prev) => ({ ...prev, [scoringRamo]: reglas }));
+    setAvisoCopia(
+      `Se copiaron ${copia.length} preguntas y el semáforo de ${etiquetaRamo(origen, productoRamo, productoNombres)}. Guarda para aplicar.`,
+    );
+    setCopiarDe('');
+  };
 
   const cleanQuestions = (list: HealthQuestionDraft[], ramo: RamoCuestionario = '9'): HealthQuestionDraft[] =>
     list.map((q) => {
@@ -316,7 +391,7 @@ export function EmisionConfigPanel() {
         ...q,
         id: String(q.id || '').trim() || `pregunta_${Date.now().toString(36)}`,
         label: String(q.label || '').trim() || 'Pregunta',
-        plans: plans.includes('*') ? ['*'] : (plans.length > 0 ? plans : [...codes]),
+        plans: plans.includes('*') ? ['*'] : (plans.length > 0 ? plans : (codes.length > 0 ? [...codes] : ['*'])),
         enabled: q.enabled !== false,
       };
       if (!next.showIf?.field) delete next.showIf;
@@ -426,6 +501,7 @@ export function EmisionConfigPanel() {
         ? {
             healthQuestionsByCanal: byCanalPayload,
             healthQuestionsByRamo: questionsByRamoPayload(),
+            ...productoPayload(),
             healthScoringRules: scoringRules,
             healthScoringRulesByRamo: rulesByRamo,
             ...(Object.keys(byCanalPayload).includes('default')
@@ -452,6 +528,7 @@ export function EmisionConfigPanel() {
               ? {
                   healthQuestionsByCanal: byCanalPayload,
                   healthQuestionsByRamo: questionsByRamoPayload(),
+            ...productoPayload(),
                   healthScoringRules: scoringRules,
                   healthScoringRulesByRamo: rulesByRamo,
                   ...(Object.keys(byCanalPayload).includes('default')
@@ -650,13 +727,7 @@ export function EmisionConfigPanel() {
                   <div className="space-y-4">
                     <div className="space-y-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        {([
-                          ['9', 'Funerario'],
-                          ['1', 'Vida'],
-                          ['5', 'Accidentes personales'],
-                          ['7', 'Salud'],
-                          ['51', 'Combinado Familiar'],
-                        ] as const).map(([key, label]) => {
+                        {opcionesRamos(Object.keys(byRamo), productoRamo, productoNombres).map(({ key, label }) => {
                           const rows = byRamo[key] || [];
                           const padres = rows.filter((q) => !q.showIf?.field).length;
                           const active = scoringRamo === key;
@@ -684,6 +755,85 @@ export function EmisionConfigPanel() {
                         El número es cuántas preguntas ve el cliente. El detalle “Especifique” no cuenta como pregunta.
                         En cada ramo se marcan los planes, igual que en funerario. Funerario además se separa por canal.
                       </p>
+                      <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-3 space-y-2.5">
+                        <p className="text-[11px] font-black uppercase tracking-wider text-slate-500">
+                          Producto a configurar
+                        </p>
+                        <div className="flex flex-wrap items-end gap-2">
+                          <div>
+                            <label className={lbl}>Código de producto (o * = todos)</label>
+                            <input
+                              className={inp}
+                              style={{ width: 150 }}
+                              placeholder="ej. 60 o *"
+                              value={nuevoProducto.cproducto}
+                              onChange={(e) => setNuevoProducto((p) => ({ ...p, cproducto: e.target.value }))}
+                            />
+                          </div>
+                          <div>
+                            <label className={lbl}>Nombre (opcional)</label>
+                            <input
+                              className={inp}
+                              style={{ width: 190 }}
+                              value={nuevoProducto.nombre}
+                              onChange={(e) => setNuevoProducto((p) => ({ ...p, nombre: e.target.value }))}
+                            />
+                          </div>
+                          <div>
+                            <label className={lbl}>Ramo donde se guarda</label>
+                            <input
+                              className={inp}
+                              style={{ width: 120 }}
+                              placeholder="= código"
+                              value={nuevoProducto.ramo}
+                              onChange={(e) => setNuevoProducto((p) => ({ ...p, ramo: e.target.value }))}
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={onAgregarProducto}
+                            disabled={!nuevoProducto.cproducto.trim()}
+                            className="px-3 py-2 rounded-xl text-xs font-bold bg-indigo-700 text-white disabled:opacity-40"
+                          >
+                            Agregar producto
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap items-end gap-2">
+                          <div>
+                            <label className={lbl}>
+                              Copiar preguntas y semáforo a «{etiquetaRamo(scoringRamo, productoRamo, productoNombres)}» desde…
+                            </label>
+                            <select
+                              className={inp}
+                              style={{ minWidth: 240 }}
+                              value={copiarDe}
+                              onChange={(e) => { setCopiarDe(e.target.value); setAvisoCopia(''); }}
+                            >
+                              <option value="">Elige un producto</option>
+                              {opcionesRamos(Object.keys(byRamo), productoRamo, productoNombres)
+                                .filter((o) => o.key !== scoringRamo)
+                                .filter((o) => (o.key === '9' ? healthQuestions : (byRamo[o.key] || [])).length > 0)
+                                .map((o) => (
+                                  <option key={o.key} value={o.key}>{o.label}</option>
+                                ))}
+                            </select>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={onCopiarPreguntas}
+                            disabled={!copiarDe}
+                            className="px-3 py-2 rounded-xl text-xs font-bold bg-white border border-indigo-300 text-indigo-800 disabled:opacity-40"
+                          >
+                            Copiar preguntas
+                          </button>
+                        </div>
+                        {avisoCopia && <p className="text-[11px] text-emerald-700">{avisoCopia}</p>}
+                        <p className="text-[10px] text-slate-500 leading-relaxed">
+                          El producto elegido usa su propio cuestionario al emitir. Los productos que ya tenían
+                          cuestionario (Vida, AP, Salud, Funerario, Combinado) siguen igual. «*» aplica a los
+                          productos sin cuestionario propio.
+                        </p>
+                      </div>
                     </div>
                     {scoringRamo === '9' && (
                     <div className="space-y-2.5">
