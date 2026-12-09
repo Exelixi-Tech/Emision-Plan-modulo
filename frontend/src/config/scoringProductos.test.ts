@@ -161,3 +161,18 @@ test('buscarProductos: sin distinguir mayúsculas ni acentos, por nombre, códig
   assert.deepEqual(buscarProductos(o, '14').map((x) => x.value), ['14']);
   assert.deepEqual(buscarProductos(o, 'rcv'), []);
 });
+
+test('opcionesProductos: detalle para homónimos y aviso si el flujo no muestra el cuestionario', () => {
+  const o = opcionesProductos([
+    { cproducto: '14', nombre: 'Salud Individual', ramoPlan: 7 },
+    { cproducto: '15', nombre: 'Salud Individual', ramoPlan: 7, detalle: 'Plan familiar' },
+    { cproducto: '24', nombre: 'RC Vehículos', ramoPlan: 18, tipo: 'rcv', cuestionario: false },
+  ], {});
+  const lab = (c: string) => o.find((x) => x.value === c)!;
+  assert.equal(lab('15').label, 'Salud Individual · Plan familiar · 15 · Salud');
+  assert.equal(lab('14').label, 'Salud Individual · 14 · Salud');
+  assert.equal(lab('14').cuestionario, true);
+  assert.equal(lab('24').cuestionario, false);
+  assert.equal(lab('24').label, 'RC Vehículos · 24 · RCV ramo 18 (no muestra cuestionario al emitir)');
+  assert.equal(o.filter((x) => x.value === '14').length, 1);
+});

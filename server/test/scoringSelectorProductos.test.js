@@ -99,7 +99,7 @@ test('listarProductosScoring: env por defecto + productos de los planes, sin dup
   const por = Object.fromEntries(lista.map((x) => [x.cproducto, x]));
   assert.deepEqual(['14', '15', '51', '57', '60', '76', '78', '79'], lista.map((x) => x.cproducto));
   assert.equal(por['51'].cramo, 51);
-  assert.equal(por['51'].nombre, 'Combinado Familiar');
+  assert.equal(por['51'].nombre, 'Repetido'); // el nombre del plan gana al genérico de la lista env
   assert.equal(por['76'].cramo, 1);
   assert.equal(por['60'].cramo, 60);
   assert.equal(por['60'].nombre, 'Otro producto');
