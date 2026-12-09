@@ -4,7 +4,7 @@
  * POST /api/funeral/submissions → valida póliza vigente, score y crea solicitud pending
  */
 const express = require('express');
-const { resolveQuestionsForPlan } = require('../config/funeralHealthQuestions');
+const { resolveQuestionsForPlan, cproductoEfectivo } = require('../config/funeralHealthQuestions');
 const { computePolicyHealthScore, insuredKey, insuredLabel } = require('../lib/funeralHealthScoring');
 const { parseScoringRules } = require('../lib/funeralScoringRules');
 const { upsertHealthAnswers } = require('../services/healthDb');
@@ -148,7 +148,7 @@ router.post('/submissions', async (req, res) => {
       metadata,
       cramo,
       selectedPlan,
-      cproducto: combinadoCheck.validated ? combinadoCheck.cproducto : (metadata.cproducto ?? body.cproducto),
+      cproducto: combinadoCheck.validated ? combinadoCheck.cproducto : (body.cproducto ?? cproductoEfectivo(metadata)),
     });
     const rules = parseScoringRules(scoringRules);
 
