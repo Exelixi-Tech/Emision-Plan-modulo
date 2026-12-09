@@ -166,8 +166,8 @@ export function EmisionConfigPanel() {
           headers['x-nexus-token'] = panelToken;
         }
         const qs = new URLSearchParams({ cramo: String(cramo) });
-        // Vida/AP/Salud: catálogo del ramo (planes por ramo); Funerario (9) sigue por producto.
-        if (cramo !== '9') qs.set('catalogo', 'ramo');
+        // Vida/AP/Salud/Combinado: catálogo del ramo (planes por ramo); Funerario (9) sigue por producto.
+        if (RAMOS_POR_CATALOGO.includes(cramo)) qs.set('catalogo', 'ramo');
         if (panelToken) qs.set('nexus_token', panelToken);
         const res = await fetch(`${moduleApiBase()}/personas/planes?${qs}`, { headers });
         const data = await res.json().catch(() => ({}));
