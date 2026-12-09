@@ -170,7 +170,7 @@ export function useCuestionarioOptIn({ cplan, cproducto, cramo, enabled, frecuen
           try { sessionStorage.setItem(`emision_funeral_submission:${sessionId}`, JSON.stringify(lock)); } catch { /* ignore */ }
           try { await window.__bridge?.save?.(); } catch { /* ignore */ }
         }
-        toast.warning(resultado.lock ? 'Solicitud enviada' : 'Cuestionario', resultado.mensaje, 9000);
+        toast.warning(resultado.lock && resultado.lock.verdict !== 'blocked' ? 'Solicitud enviada' : 'Cuestionario', resultado.mensaje, 9000);
         return;
       }
       setOpen(false);

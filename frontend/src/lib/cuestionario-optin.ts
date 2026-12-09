@@ -154,6 +154,8 @@ export interface ErrorScoring {
   message?: string;
   /** Sin respuesta del servidor (red, timeout). */
   sinRespuesta?: boolean;
+  /** El cliente cortó la espera: el servidor pudo haber registrado la solicitud. Nunca se deja seguir. */
+  timeout?: boolean;
 }
 
 export type ResultadoScoring =
@@ -166,7 +168,7 @@ export type ResultadoScoring =
 export const MENSAJE_MESA = 'Un técnico revisará tu solicitud antes de continuar.';
 
 /**
- * Decide qué hace el flujo tras evaluar el cuestionario. Fail-open: sin respuesta del servidor (red, timeout)
+ * Decide qué hace el flujo tras evaluar el cuestionario. Fail-open: sin respuesta del servidor (red caída)
  * o con un servidor que aún no tiene la ruta (404) el flujo sigue como si no hubiera cuestionario.
  * Los textos nunca mencionan la prima.
  */
@@ -186,12 +188,20 @@ export async function resolverScoring(enviar: () => Promise<RespuestaScoring>): 
     };
   } catch (e) {
     const err = e as ErrorScoring;
+    if (err.timeout) {
+      return { accion: 'reintentar', mensaje: 'La solicitud tardó más de lo esperado. Intenta de nuevo en unos segundos.' };
+    }
     if (err.sinRespuesta || err.status === 404 || err.status === undefined) {
       console.warn('[cuestionario-optin] scoring sin respuesta; el flujo sigue', e);
       return { accion: 'continuar' };
     }
     if (err.code === 'HEALTH_BLOCKED') {
-      return { accion: 'bloquear', mensaje: err.message || 'Según tus respuestas, la solicitud no puede continuar en línea.' };
+      // Candado de sesión: no se reabre el modal para cambiar las respuestas.
+      return {
+        accion: 'bloquear',
+        mensaje: err.message || 'Según tus respuestas, la solicitud no puede continuar en línea.',
+        lock: { id: 'bloqueado', verdict: 'blocked', scoreTotal: 0 },
+      };
     }
     if (err.code === 'FUNERAL_SUBMISSION_EXISTS') {
       return { accion: 'bloquear', mensaje: err.message || MENSAJE_MESA };
