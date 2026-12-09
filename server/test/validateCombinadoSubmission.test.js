@@ -366,3 +366,36 @@ test('HTTP POST /api/personas/validacion y /emision (flujo sin cuestionario): re
     delete require.cache[personasRoutePath];
   }
 });
+
+test('isCombinadoSubmission: el JWT manda sobre lo que declara el cliente (no se puede evadir la validación)', () => {
+  const { isCombinadoSubmission } = require('../src/services/validateCombinadoSubmission');
+
+  // JWT solo con cramo 51 + cliente declara otro cproducto: sigue siendo Combinado.
+  assert.equal(
+    isCombinadoSubmission({ authMetadata: { cramo: 51 }, body: { cproducto: '76' } }).isCombinado,
+    true,
+  );
+  assert.equal(
+    isCombinadoSubmission({ authMetadata: { cramo: '51' }, selectedPlan: { cproducto: '76', cramo: 9 } }).isCombinado,
+    true,
+  );
+  // JWT con cproducto 51 + cliente declara otro: Combinado.
+  assert.equal(
+    isCombinadoSubmission({ authMetadata: { cproducto: '51' }, body: { cproducto: '76' } }).isCombinado,
+    true,
+  );
+  // JWT de otro producto/ramo + cliente dice 51: no es Combinado (manda el JWT).
+  assert.equal(
+    isCombinadoSubmission({ authMetadata: { cproducto: '76' }, body: { cproducto: '51', cramo: 51 } }).isCombinado,
+    false,
+  );
+  assert.equal(
+    isCombinadoSubmission({ authMetadata: { cramo: 7 }, body: { cproducto: '51', cramo: 51 } }).isCombinado,
+    false,
+  );
+  // JWT sin producto ni ramo: se usa lo declarado, y un cproducto explícito manda sobre el ramo.
+  assert.equal(isCombinadoSubmission({ authMetadata: {}, body: { cproducto: '51' } }).isCombinado, true);
+  assert.equal(isCombinadoSubmission({ authMetadata: {}, body: { cproducto: '82', cramo: 51 } }).isCombinado, false);
+  assert.equal(isCombinadoSubmission({ authMetadata: {}, cramo: 51 }).isCombinado, true);
+  assert.equal(isCombinadoSubmission({ authMetadata: {}, cramo: 9 }).isCombinado, false);
+});

@@ -53,24 +53,32 @@ function isRecordActive(item) {
  * Prioriza el JWT verificado (`authMetadata`) sobre los valores declarados por el cliente.
  */
 function isCombinadoSubmission({ authMetadata, metadata, body, selectedPlan, cramo }) {
+  // 1. El JWT verificado manda: si declara producto o ramo, lo declarado por el cliente no cuenta.
   const authProd = String(authMetadata?.cproducto ?? '').trim();
-  const bodyProd = String(
-    body?.cproducto ?? selectedPlan?.cproducto ?? metadata?.cproducto ?? '',
-  ).trim();
-  const effectiveCproducto = authProd || bodyProd;
-
-  if (effectiveCproducto) {
-    // Si hay un cproducto explícito, manda sobre cramo: otro producto que eventualmente use
-    // ramo 51 no se trata como Combinado Familiar.
+  if (authProd) {
     return {
-      isCombinado: catalogForProducto(effectiveCproducto)?.kind === 'combinado',
-      cproducto: effectiveCproducto,
+      isCombinado: catalogForProducto(authProd)?.kind === 'combinado',
+      cproducto: authProd,
     };
   }
 
   const authRamo = Number(authMetadata?.cramo);
-  if (Number.isFinite(authRamo) && authRamo === COMBINADO_RAMO) {
-    return { isCombinado: true, cproducto: COMBINADO_CPRODUCTO_DEFAULT };
+  if (authMetadata?.cramo != null && String(authMetadata.cramo).trim() !== '' && Number.isFinite(authRamo)) {
+    return authRamo === COMBINADO_RAMO
+      ? { isCombinado: true, cproducto: COMBINADO_CPRODUCTO_DEFAULT }
+      : { isCombinado: false, cproducto: '' };
+  }
+
+  // 2. El JWT no declara producto ni ramo: se usa lo que declara el cliente. Un cproducto
+  //    explícito manda sobre el ramo (otro producto con ramo 51 no es Combinado Familiar).
+  const bodyProd = String(
+    body?.cproducto ?? selectedPlan?.cproducto ?? metadata?.cproducto ?? '',
+  ).trim();
+  if (bodyProd) {
+    return {
+      isCombinado: catalogForProducto(bodyProd)?.kind === 'combinado',
+      cproducto: bodyProd,
+    };
   }
 
   const candidateRamo = Number(cramo ?? body?.cramo ?? selectedPlan?.cramo);
