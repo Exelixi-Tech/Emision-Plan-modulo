@@ -9,10 +9,14 @@ import { continueTarjetaToPagos, shouldUseTarjetaPublicApi } from '../lib/rcv-ta
 import { EmissionPlanShell } from './EmissionPlanShell';
 import { getEffectiveSsoMetadata, shouldShowProductorSelector } from '../lib/productor-selector';
 import { useDeferredPaymentLink } from '../hooks/useDeferredPaymentLink';
+import { useCuestionarioOptIn } from '../hooks/useCuestionarioOptIn';
+import { resolveSsoCproducto } from '../lib/api';
+import { getProductConfig } from '../lib/product';
 
 /**
  * Paso 4 — RCV únicamente.
- * Sin imports de funerario, cuestionario de salud ni API /funeral.
+ * Cuestionario de salud opt-in: solo si el producto (cproducto del plan) está configurado en el
+ * panel de scoring; si no, o si la consulta falla o tarda, el flujo es el de siempre.
  */
 export default function RcvPlansApp() {
   const {
@@ -32,6 +36,13 @@ export default function RcvPlansApp() {
   }, []);
   const handleTarjetaAutoFallback = useCallback(() => setTarjetaAuto(false), []);
   const deferredLink = useDeferredPaymentLink('rcv');
+  const cuestionario = useCuestionarioOptIn({
+    cplan: selectedPlan?.cplan,
+    cproducto: selectedPlan?.cproducto || resolveSsoCproducto(),
+    cramo: selectedPlan?.cramo ?? getProductConfig().cramo,
+    enabled: !cotizador && !tarjetaAuto && !shouldUseTarjetaPublicApi(),
+    frecuencia: useWizardStore.getState().rcv?.frecuencia,
+  });
 
   useEffect(() => {
     if (cotizador) goTo(4);
@@ -73,7 +84,7 @@ export default function RcvPlansApp() {
     if (shouldUseTarjetaPublicApi()) {
       continueTarjetaToPagos();
     } else {
-      window.__bridgeAdvance?.();
+      void cuestionario.gate((extra) => window.__bridgeAdvance?.(extra));
     }
   }
 
@@ -81,11 +92,12 @@ export default function RcvPlansApp() {
     if (!ensureProductorSelected()) return;
     if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
     const snap = useWizardStore.getState();
-    void deferredLink.emitAndCreateLink({
+    void cuestionario.gate((extra) => deferredLink.emitAndCreateLink({
       plan: selectedPlan!.cplan,
       frecuencia: snap.rcv?.frecuencia || 'A',
       ndias: snap.rcv?.ndias,
-    });
+      ...(extra ? { extraState: extra } : {}),
+    }).then(() => undefined));
   }
 
   return (
@@ -108,6 +120,7 @@ export default function RcvPlansApp() {
       emitPaymentLinkBusy={deferredLink.busy}
       deferredLinkResult={deferredLink.cardNode}
     >
+      {cuestionario.modal}
       <PlansStep
         autoContinue={tarjetaAuto}
         onAutoReady={handleTarjetaAutoReady}

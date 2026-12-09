@@ -26,6 +26,8 @@ import { DatosFaltantesStep } from '../features/rcv-cotizacion/DatosFaltantesSte
 import { FrecuenciaResumenStep } from '../features/rcv-cotizacion/FrecuenciaResumenStep';
 import { AlertBox } from '../features/rcv-cotizacion/parts';
 import { Button } from '../components/ui/Button';
+import { useCuestionarioOptIn } from '../hooks/useCuestionarioOptIn';
+import { resolveSsoCproducto } from '../lib/api';
 import type { PersonData, Plan, TomadorData, VehicleData } from '../types';
 
 /**
@@ -223,6 +225,8 @@ export default function RcvCotizacionApp() {
   const [sinPago, setSinPago] = useState<boolean | null>(null);
   // true: se muestra "Datos faltantes" (Formulario no dejó todo lo que la emisión necesita).
   const [conDatos, setConDatos] = useState(true);
+  // El plan se conoce al preparar el pago: la consulta se hace ahí (ver irAPagar), sin prefetch.
+  const cuestionario = useCuestionarioOptIn({ cproducto: resolveSsoCproducto(), enabled: true, frecuencia });
 
   useEffect(() => {
     let cancelled = false;
@@ -278,8 +282,20 @@ export default function RcvCotizacionApp() {
         tomador: profesionDelForm(form),
       });
       aplicarAlWizard(vista, form, co);
-      toast.success('Todo listo', `Primer recibo: ${formatQuoteUsdMoney(co.montos.primerUsd)}. Te llevamos al pago.`);
-      await window.__bridgeAdvance();
+      // Cuestionario opt-in: solo si el producto (cproducto del SSO) está configurado en el panel.
+      // Si no, o si la consulta falla o tarda, avanza igual que siempre.
+      const planEmitido = useWizardStore.getState().selectedPlan;
+      await cuestionario.gate(
+        async (extra) => {
+          toast.success('Todo listo', `Primer recibo: ${formatQuoteUsdMoney(co.montos.primerUsd)}. Te llevamos al pago.`);
+          try {
+            await window.__bridgeAdvance(extra);
+          } catch (err) {
+            toast.error('No pudimos preparar el pago', (err as Error).message || 'Intenta de nuevo.', 9000);
+          }
+        },
+        { cplan: planEmitido?.cplan, cramo: planEmitido?.cramo },
+      );
     } catch (err) {
       const e = err as CotizacionApiError;
       if (e.code === 'LAMUNDIAL_PLATE_ALREADY_INSURED' || e.code === 'INVALID_PLACA_FORMAT' || e.code === 'INVALID_SERIAL_FORMAT') {
@@ -336,6 +352,7 @@ export default function RcvCotizacionApp() {
       continuarBusy={busy}
       hideContinuar={!ready || sinPago !== false || (paso === 1 && !vista?.emitible)}
     >
+      {cuestionario.modal}
       {ready && sinPago === true && (
         <div className="mb-4">
           <AlertBox title={SIN_PAGO_TITULO} tone="amber">{SIN_PAGO_DETALLE}</AlertBox>

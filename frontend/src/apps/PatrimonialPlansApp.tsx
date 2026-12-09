@@ -7,6 +7,9 @@ import { isCotizadorFlow } from '../lib/cotizador-flow';
 import { EmissionPlanShell } from './EmissionPlanShell';
 import { getEffectiveSsoMetadata, shouldShowProductorSelector } from '../lib/productor-selector';
 import { useDeferredPaymentLink } from '../hooks/useDeferredPaymentLink';
+import { useCuestionarioOptIn } from '../hooks/useCuestionarioOptIn';
+import { resolveSsoCproducto } from '../lib/api';
+import { getProductConfig } from '../lib/product';
 
 /**
  * Paso 4 — Patrimonial (Riesgos Generales, ramo 28).
@@ -18,6 +21,14 @@ export default function PatrimonialPlansApp() {
   } = useWizardStore();
   const cotizador = isCotizadorFlow();
   const deferredLink = useDeferredPaymentLink('patrimonial');
+  // Cuestionario opt-in: solo si el cproducto numérico del plan está configurado en el panel.
+  const cuestionario = useCuestionarioOptIn({
+    cplan: selectedPlan?.cplan,
+    cproducto: selectedPlan?.cproducto || resolveSsoCproducto(),
+    cramo: selectedPlan?.cramo ?? getProductConfig().cramo,
+    enabled: !cotizador,
+    frecuencia: useWizardStore.getState().rcv?.frecuencia,
+  });
 
   useEffect(() => {
     if (cotizador) goTo(4);
@@ -57,17 +68,18 @@ export default function PatrimonialPlansApp() {
       '¡Plan patrimonial seleccionado!',
       `Plan ${selectedPlan!.name} listo para emitir.`,
     );
-    window.__bridgeAdvance?.();
+    void cuestionario.gate((extra) => window.__bridgeAdvance?.(extra));
   }
 
   function handleEmitPaymentLink() {
     if (!ensureProductorSelected()) return;
     if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
     const snap = useWizardStore.getState();
-    void deferredLink.emitAndCreateLink({
+    void cuestionario.gate((extra) => deferredLink.emitAndCreateLink({
       plan: selectedPlan!.cplan,
       frecuencia: snap.rcv?.frecuencia || 'A',
-    });
+      ...(extra ? { extraState: extra } : {}),
+    }).then(() => undefined));
   }
 
   return (
@@ -87,6 +99,7 @@ export default function PatrimonialPlansApp() {
       emitPaymentLinkBusy={deferredLink.busy}
       deferredLinkResult={deferredLink.cardNode}
     >
+      {cuestionario.modal}
       <PatrimonialPlansStep />
     </EmissionPlanShell>
   );

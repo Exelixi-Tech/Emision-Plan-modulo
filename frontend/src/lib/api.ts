@@ -1012,12 +1012,23 @@ export interface HealthQuestion {
   blockReason?: string;
 }
 
-export async function fetchFuneralHealthQuestions(cplan: string, cramo?: number, cproducto?: string): Promise<HealthQuestion[]> {
+/**
+ * `soloProducto`: para flujos que no son de personas (RCV, patrimoniales): el servidor solo devuelve
+ * preguntas si el cproducto está configurado en el panel (ignora el comodín "*"). `timeoutMs` corta la espera.
+ */
+export async function fetchFuneralHealthQuestions(
+  cplan: string,
+  cramo?: number,
+  cproducto?: string,
+  opts?: { soloProducto?: boolean; timeoutMs?: number },
+): Promise<HealthQuestion[]> {
   const qs = new URLSearchParams({ cplan });
+  if (opts?.soloProducto) qs.set('soloProducto', '1');
   if (cramo != null && Number.isFinite(cramo) && cramo > 0) qs.set('cramo', String(cramo));
   if (cproducto) qs.set('cproducto', cproducto);
   const { data } = await api.get<{ success: boolean; questions: HealthQuestion[] }>(
     `/funeral/health-questions?${qs.toString()}`,
+    opts?.timeoutMs ? { timeout: opts.timeoutMs } : undefined,
   );
   return data?.questions ?? [];
 }
@@ -1032,8 +1043,11 @@ export interface SaveHealthAnswersPayload {
   answers: Record<string, unknown>;
 }
 
-export async function saveFuneralHealthAnswers(payload: SaveHealthAnswersPayload): Promise<void> {
-  await api.post('/funeral/health-answers', payload);
+export async function saveFuneralHealthAnswers(
+  payload: SaveHealthAnswersPayload,
+  opts?: { timeoutMs?: number },
+): Promise<void> {
+  await api.post('/funeral/health-answers', payload, opts?.timeoutMs ? { timeout: opts.timeoutMs } : undefined);
 }
 
 export interface FuneralSubmissionResult {

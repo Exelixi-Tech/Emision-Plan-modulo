@@ -222,13 +222,14 @@ function storedRamoKey(cramo) {
  * el cproducto no está en las listas por variable de entorno (esas siguen mandando).
  * @param {object | null | undefined} cfg product_config de Emisión
  * @param {unknown} cproducto
+ * @param {{ soloExacto?: boolean }} [opts] soloExacto ignora "*" (RCV/patrimoniales: solo si el producto está configurado)
  * @returns {number | null}
  */
-function ramoForProductoConfig(cfg, cproducto) {
+function ramoForProductoConfig(cfg, cproducto, opts = {}) {
   const prod = String(cproducto ?? '').trim();
   const map = cfg?.healthProductoRamo;
   if (!prod || !map || typeof map !== 'object' || Array.isArray(map)) return null;
-  for (const key of [prod, '*']) {
+  for (const key of opts.soloExacto ? [prod] : [prod, '*']) {
     if (!Object.prototype.hasOwnProperty.call(map, key)) continue;
     const n = Number(map[key]);
     if (Number.isInteger(n) && n > 0) return n;

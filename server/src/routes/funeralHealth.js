@@ -67,6 +67,12 @@ router.get('/health-questions', async (req, res) => {
   if (!isPersonasCplan(cplan, req.query.cproducto)) {
     return rejectNonFunerarioPlan(res, cplan);
   }
+  // Flujos que no son de personas (RCV, patrimoniales, cotización RCV): el cuestionario sale solo si
+  // el cproducto numérico está configurado en el panel. Sin cproducto no hay preguntas; "*" no aplica.
+  const soloProducto = String(req.query.soloProducto || '') === '1';
+  if (soloProducto && !/^\d+$/.test(String(req.query.cproducto || '').trim())) {
+    return res.json({ success: true, cplan, questions: [], source: 'sin-cuestionario', count: 0 });
+  }
   try {
     const empresaId = empresaIdFromRequest(req) || 1;
     const cramoRaw = Number(req.query.cramo);
@@ -91,6 +97,7 @@ router.get('/health-questions', async (req, res) => {
       metadata,
       cramo,
       cproducto: req.query.cproducto,
+      soloProducto,
     });
     res.json({
       success: true,
