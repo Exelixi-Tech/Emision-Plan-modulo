@@ -29,9 +29,11 @@ const jwt = require('jsonwebtoken');
 const { restoreMarketplaceActor } = require('../lib/marketplace-actor-cache');
 
 function done(req, _res, next) {
-  // Copia de la metadata verificada del token ANTES del caché de actor (personas
-  // lee el gestor solo de aquí; el caché puede inyectar el de otro usuario).
-  req.nexusMetadataToken = req.nexusMetadata && typeof req.nexusMetadata === 'object'
+  // Copia de la metadata del token ANTES del caché de actor (personas lee el gestor
+  // solo de aquí; el caché puede inyectar el de otro usuario). Solo si la firma se
+  // verificó: en el bypass por origen y con NEXUS_AUTH_ENABLED!=='true' el JWT solo
+  // se decodifica (sin firma) y NO se usa para atribuir gestor.
+  req.nexusMetadataToken = !req.nexusMetadataSinFirma && req.nexusMetadata && typeof req.nexusMetadata === 'object'
     ? { ...req.nexusMetadata }
     : {};
   try { restoreMarketplaceActor(req); } catch { /* ignore */ }
@@ -127,6 +129,7 @@ async function nexusAuth(req, res, next) {
     if (token) {
       try {
         const decoded = jwt.decode(token);
+        req.nexusMetadataSinFirma = true;
         if (decoded && typeof decoded === 'object') {
           req.nexusMetadata = decoded.metadata || {};
         }
@@ -158,6 +161,7 @@ async function nexusAuth(req, res, next) {
     if (token) {
       try {
         const decoded = jwt.decode(token);
+        req.nexusMetadataSinFirma = true;
         if (decoded && typeof decoded === 'object') {
           req.empresa = {
             id: decoded.empresaId,
