@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 process.env.NEXUS_AUTH_ENABLED = 'true';
+process.env.TENANT_TOKEN_SECRET = 'secreto-de-prueba';
 process.env.JWT_SECRET = 'secreto-de-prueba';
 process.env.WHITELISTED_ORIGINS = '';
 const jwt = require('jsonwebtoken');
