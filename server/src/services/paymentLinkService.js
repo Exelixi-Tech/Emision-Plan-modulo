@@ -532,10 +532,133 @@ async function createNexusPaymentSession(checkoutLinkBody, { publicOriginHint, h
     }
   }
 
-  const out = lastErr instanceof Error ? lastErr : new Error('No se pudo conectar con Nexus checkout-link.');
+const out = lastErr instanceof Error ? lastErr : new Error('No se pudo conectar con Nexus checkout-link.');
   if (!out.httpStatus) out.httpStatus = 502;
   if (!out.code) out.code = 'NEXUS_CHECKOUT_LINK_ERROR';
   throw out;
+}
+
+/**
+ * Normaliza un número de teléfono venezolano/internacional al formato WhatsApp (ej. 584241234567).
+ * Devuelve '' si no cumple formato móvil/fijo válido.
+ */
+function normalizeWhatsappPhone(raw) {
+  let digits = String(raw ?? '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('00') && digits.length >= 13) {
+    digits = digits.slice(2);
+  }
+  if (digits.startsWith('580') && digits.length === 13) {
+    digits = '58' + digits.slice(3);
+  } else if (digits.startsWith('0') && digits.length === 11) {
+    digits = '58' + digits.slice(1);
+  } else if (digits.length === 10 && /^[24]\d{9}$/.test(digits)) {
+    digits = '58' + digits;
+  }
+
+  if (digits.startsWith('58')) {
+    return /^58[24]\d{9}$/.test(digits) ? digits : '';
+  }
+  return /^\d{11,15}$/.test(digits) ? digits : '';
+}
+
+/** Obtiene el teléfono del asegurado principal (titular) con fallback al tomador. */
+function resolveInsuredPhoneFromState(state = {}, flow = 'rcv') {
+  const s = state && typeof state === 'object' ? state : {};
+  const f = String(flow || 'rcv').trim().toLowerCase();
+  if (f === 'personas' || f === 'proveedor' || f === 'funerario') {
+    const asegurados = Array.isArray(s.funeral?.asegurados) ? s.funeral.asegurados : [];
+    const titular = asegurados.find((p) => String(p?.parentesco) === '1') || asegurados[0];
+    const candidate =
+      titular?.telefono
+      || (s.sameInsured === false ? s.asegurado?.telefono : '')
+      || s.tomador?.telefono
+      || '';
+    return String(candidate || '').trim();
+  }
+  const person = s.sameInsured === false && s.asegurado ? s.asegurado : s.tomador;
+  const candidate = person?.telefono || s.tomador?.telefono || '';
+  return String(candidate || '').trim();
+}
+
+/** Extrae únicamente el JWT de `nexus_token` desde `checkoutUrl` (sin `&sid=...&fk=...`). */
+function extractNexusTokenFromCheckoutUrl(checkoutUrl) {
+  if (!checkoutUrl || typeof checkoutUrl !== 'string') return '';
+  try {
+    const parsed = new URL(checkoutUrl);
+    return String(parsed.searchParams.get('nexus_token') || '').trim();
+  } catch {
+    const match = checkoutUrl.match(/[?&]nexus_token=([^&#]+)/);
+    return match ? decodeURIComponent(match[1]).trim() : '';
+  }
+}
+
+function resolveRaymundoWebhookUrl() {
+  const base = String(process.env.URL_RAYMUNDO || '').trim().replace(/\/+$/, '');
+  if (!base) return '';
+  if (base.endsWith('/lamundial-poliza-pendiente-pago')) return base;
+  return `${base}/lamundial-poliza-pendiente-pago`;
+}
+
+async function sendPaymentLinkWhatsapp({ toPhone, checkoutUrl, httpClient = axios } = {}) {
+  const to = normalizeWhatsappPhone(toPhone);
+  if (!to) {
+    return {
+      sent: false,
+      to: null,
+      error: 'Número de teléfono del asegurado inválido o vacío para WhatsApp.',
+    };
+  }
+
+  const nexusToken = extractNexusTokenFromCheckoutUrl(checkoutUrl);
+  if (!nexusToken) {
+    return {
+      sent: false,
+      to,
+      error: 'El enlace generado no contiene nexus_token para enviar por WhatsApp.',
+    };
+  }
+
+  const webhookUrl = resolveRaymundoWebhookUrl();
+  const token = String(process.env.TOKEN_RAYMUNDO || '').trim();
+  if (!webhookUrl || !token) {
+    return {
+      sent: false,
+      to,
+      error: 'Variables URL_RAYMUNDO / TOKEN_RAYMUNDO no configuradas en el servidor.',
+    };
+  }
+
+  try {
+    const res = await httpClient.post(
+      webhookUrl,
+      {
+        to,
+        nexus_token: nexusToken,
+      },
+      {
+        headers: {
+          'Content-Type': 'application/json',
+          'x-webhook-token': token,
+        },
+        timeout: 15_000,
+        validateStatus: () => true,
+      },
+    );
+    if (res.status >= 200 && res.status < 300) {
+      return { sent: true, to };
+    }
+    const detail = (res.data && typeof res.data === 'object' && (res.data.message || res.data.error))
+      ? String(res.data.message || res.data.error)
+      : `Raymundo WhatsApp HTTP ${res.status}`;
+    return { sent: false, to, error: detail };
+  } catch (err) {
+    return {
+      sent: false,
+      to,
+      error: err.message || 'No se pudo conectar con el servicio de WhatsApp.',
+    };
+  }
 }
 
 module.exports = {
@@ -551,4 +674,9 @@ module.exports = {
   resolveAllowedPayersIfRestricted,
   buildAllowedPayersFromState,
   rewriteRedirectUrlIfLocal,
+  normalizeWhatsappPhone,
+  resolveInsuredPhoneFromState,
+  extractNexusTokenFromCheckoutUrl,
+  resolveRaymundoWebhookUrl,
+  sendPaymentLinkWhatsapp,
 };

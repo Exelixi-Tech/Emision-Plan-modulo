@@ -19,6 +19,12 @@ export interface PaymentLinkCheckoutInfo {
   subtitle: string;
 }
 
+export interface WhatsappSendResult {
+  sent: boolean;
+  to: string | null;
+  error?: string;
+}
+
 export interface EmitPaymentLinkResponse {
   success: boolean;
   reusedEmission?: boolean;
@@ -27,6 +33,7 @@ export interface EmitPaymentLinkResponse {
   paymentUrl: string | null;
   paymentLinkError?: string;
   expiresInSeconds?: number;
+  whatsapp?: WhatsappSendResult;
 }
 
 export async function emitPendingWithPaymentLink(payload: {
@@ -36,6 +43,7 @@ export async function emitPendingWithPaymentLink(payload: {
   frecuencia?: string;
   ndias?: number | null;
   sessionId?: string;
+  whatsappPhone?: string;
 }): Promise<EmitPaymentLinkResponse> {
   const { data } = await api.post<EmitPaymentLinkResponse>('/payment-links/emit', payload);
   return data;
@@ -48,6 +56,7 @@ export async function regeneratePaymentLink(payload: {
   plan?: string;
   frecuencia?: string;
   sessionId?: string;
+  whatsappPhone?: string;
 }): Promise<EmitPaymentLinkResponse> {
   const { data } = await api.post<EmitPaymentLinkResponse>('/payment-links/regenerate', payload);
   return data;

@@ -3,6 +3,7 @@ import { TopProgressBar } from '../components/TopProgressBar';
 import { AuroraBackground } from '../components/AuroraBackground';
 import { Toaster } from '../components/Toaster';
 import { WelcomeSplash } from '../components/WelcomeSplash';
+import { WhatsappPhoneConfirmModal } from '../components/WhatsappPhoneConfirmModal';
 import { Button } from '../components/ui/Button';
 import { ChevronRight, Sparkles, ShieldCheck, Link2 } from 'lucide-react';
 import { useProductConfig } from '../hooks/useProductConfig';
@@ -54,6 +55,7 @@ export function EmissionPlanShell({
     <div className="min-h-screen relative">
       <WelcomeSplash />
       <Toaster />
+      <WhatsappPhoneConfirmModal />
       <AuroraBackground />
       <div className="lg:hidden">
         <TopProgressBar />
