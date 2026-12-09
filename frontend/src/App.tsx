@@ -3,7 +3,8 @@ import { useSessionTokenDelegation } from './hooks/useSessionTokenDelegation';
 import { isFunerarioLike, isPatrimoniales } from './lib/product';
 import { getProductId, isCombinadoFamiliar } from './lib/product';
 import { isExelixiCatalogFlow } from './lib/exelixi-catalog';
-import { resolveSsoCproducto } from './lib/api';
+import { resolveSsoCproducto, resolveSsoCramo } from './lib/api';
+import { useWizardStore } from './store/wizardStore';
 import RcvPlansApp from './apps/RcvPlansApp';
 import FuneralPlansApp from './apps/FuneralPlansApp';
 import PatrimonialPlansApp from './apps/PatrimonialPlansApp';
@@ -28,13 +29,20 @@ const PROVEEDOR_CPRODUCTOS = new Set(
 );
 
 /**
- * Plan Proveedor / Combinado Familiar: cproducto SSO 51 o producto proveedor/combinado familiar.
+ * Plan Proveedor / Combinado Familiar: cproducto SSO 51, o cramo SSO 51 solo cuando el SSO
+ * no declara explícitamente otro cproducto distinto, o producto proveedor/combinado familiar.
  * `?flow=proveedor` solo vale en desarrollo local: en QA/producción abriría el flujo con cualquier producto.
  */
 function isProveedorFlow(): boolean {
-  // Desactivado (variable vacia): ni el cproducto, ni el producto, ni ?flow= abren el flujo nuevo.
+  // Desactivado (variable vacia): ni el cproducto, ni el cramo, ni el producto, ni ?flow= abren el flujo nuevo.
   if (PROVEEDOR_CPRODUCTOS.size === 0) return false;
-  if (PROVEEDOR_CPRODUCTOS.has(resolveSsoCproducto())) return true;
+  const ssoCproducto = resolveSsoCproducto();
+  if (PROVEEDOR_CPRODUCTOS.has(ssoCproducto)) return true;
+  // Si el SSO declara otro cproducto explícito distinto, no usar el fallback por cramo=51.
+  if (!ssoCproducto) {
+    const ssoCramo = resolveSsoCramo();
+    if (ssoCramo != null && PROVEEDOR_CPRODUCTOS.has(String(ssoCramo))) return true;
+  }
   if (PROVEEDOR_PRODUCTS.has(getProductId())) return true;
   if (isCombinadoFamiliar()) return true;
   if (!import.meta.env.DEV) return false;
@@ -89,6 +97,12 @@ function useProductoListo(): boolean {
 
 export default function App() {
   useSessionTokenDelegation();
+  // Suscripción granular (primitivo): solo re-renderiza App si cambian cproducto o cramo en metadataCanal,
+  // evitando re-renderizar todo el árbol cuando cambian otros campos (ej. funeralSubmissionId, cproductor).
+  useWizardStore((s) => {
+    const meta = s.metadataCanal as Record<string, unknown> | null | undefined;
+    return `${String(meta?.cproducto ?? '').trim()}|${String(meta?.cramo ?? '').trim()}`;
+  });
   const productoListo = useProductoListo();
   if (!productoListo) return null;
   if (import.meta.env.DEV && new URLSearchParams(window.location.search).has('devflow')) return <DevApp />;
