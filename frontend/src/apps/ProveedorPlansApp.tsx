@@ -27,6 +27,7 @@ import { CheckCircle, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import type { Plan } from '../types';
 import { useDeferredPaymentLink } from '../hooks/useDeferredPaymentLink';
+import { CUESTIONARIO_TIMEOUT_MS } from '../lib/cuestionario-optin';
 
 /**
  * Paso 4 — Plan con Proveedor de Servicio.
@@ -103,15 +104,21 @@ export default function ProveedorPlansApp() {
     const cplan = selectedPlan?.cplan;
     if (!cplan) return;
     let cancelled = false;
-    fetchFuneralHealthQuestions(cplan, questionnaire.cramo, questionnaire.cproducto)
+    fetchFuneralHealthQuestions(cplan, questionnaire.cramo, questionnaire.cproducto, { timeoutMs: CUESTIONARIO_TIMEOUT_MS })
       .then((qs) => {
         if (cancelled) return;
         setHealthQuestions(qs);
         setQuestionsPlan(cplan);
         if (qs.length === 0) setFuneral(proveedorHealthPatch(false));
       })
-      // Se vuelve a intentar al confirmar.
-      .catch(() => { if (!cancelled) setQuestionsPlan(''); });
+      // Fail-open: si la consulta falla o tarda, el flujo sigue sin cuestionario (se registra en consola).
+      .catch((err) => {
+        if (cancelled) return;
+        console.warn('[cuestionario-optin] proveedor: consulta fallida; se sigue sin cuestionario', err);
+        setHealthQuestions([]);
+        setQuestionsPlan(cplan);
+        setFuneral(proveedorHealthPatch(false));
+      });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedPlan?.cplan, questionnaire.cramo, questionnaire.cproducto]);
@@ -160,7 +167,15 @@ export default function ProveedorPlansApp() {
   }
 
   async function loadQuestions(cplan: string): Promise<HealthQuestion[]> {
-    const qs = await fetchFuneralHealthQuestions(cplan, questionnaire.cramo, questionnaire.cproducto);
+    let qs: HealthQuestion[] = [];
+    try {
+      qs = await fetchFuneralHealthQuestions(cplan, questionnaire.cramo, questionnaire.cproducto, {
+        timeoutMs: CUESTIONARIO_TIMEOUT_MS,
+      });
+    } catch (err) {
+      // Fail-open: sin respuesta a tiempo se sigue sin cuestionario.
+      console.warn('[cuestionario-optin] proveedor: consulta fallida; se sigue sin cuestionario', err);
+    }
     setHealthQuestions(qs);
     setQuestionsPlan(cplan);
     return qs;

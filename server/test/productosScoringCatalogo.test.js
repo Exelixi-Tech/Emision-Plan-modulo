@@ -41,8 +41,8 @@ test('mismo nombre en dos códigos: detalle del catálogo; sin detalle queda vac
 test('aplicabilidad: personas sí; RCV y patrimonial no', () => {
   const l = listarProductosScoring({}, [], cat);
   assert.deepEqual([por(l, '14').tipo, por(l, '14').cuestionario], ['personas', true]);
-  assert.deepEqual([por(l, '24').tipo, por(l, '24').cuestionario], ['rcv', false]);
-  assert.deepEqual([por(l, '58').tipo, por(l, '58').cuestionario], ['patrimonial', false]);
+  assert.deepEqual([por(l, '24').tipo, por(l, '24').cuestionario], ['rcv', true]);
+  assert.deepEqual([por(l, '58').tipo, por(l, '58').cuestionario], ['patrimonial', true]);
   assert.equal(por(l, '57').cuestionario, true);
   assert.equal(clasificarProducto({ cproducto: '99', ramoPlan: 45 }).cuestionario, true);
   assert.equal(clasificarProducto({ cproducto: '99', ramoPlan: 28 }).tipo, 'rcv');

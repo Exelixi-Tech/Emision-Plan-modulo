@@ -45,13 +45,13 @@ test('las listas por variable de entorno siguen mandando (51 combinado, 14 salud
   assert.equal(catalogForProducto('60'), null);
 });
 
-async function resolver(cproducto, cfg) {
+async function resolver(cproducto, cfg, extra = {}) {
   const original = nexus.fetchProductConfig;
   nexus.fetchProductConfig = async () => cfg;
   const log = console.log;
   console.log = () => {};
   try {
-    return await resolveQuestionsForPlan('1', { cproducto, empresaId: 7 });
+    return await resolveQuestionsForPlan('1', { cproducto, empresaId: 7, ...extra });
   } finally {
     console.log = log;
     nexus.fetchProductConfig = original;
@@ -74,6 +74,25 @@ test('sin mapa, un producto desconocido sigue sin cuestionario (como antes)', as
   const r = await resolver('88', { healthQuestionsByRamo: { 7: [p('salud1')] } });
   assert.equal(r.source, 'sin-cuestionario');
   assert.deepEqual(r.questions, []);
+});
+
+test('soloProducto (RCV/patrimoniales): ignora "*" y solo usa el producto configurado', async () => {
+  assert.equal(ramoForProductoConfig(cfgBase, '88', { soloExacto: true }), null);
+  assert.equal(ramoForProductoConfig(cfgBase, '60', { soloExacto: true }), 60);
+  const sin = await resolver('24', cfgBase, { soloProducto: true });
+  assert.equal(sin.source, 'sin-cuestionario');
+  assert.deepEqual(sin.questions, []);
+  const con = await resolver('24', { ...cfgBase, healthProductoRamo: { 24: 60, '*': 999 } }, { soloProducto: true });
+  assert.deepEqual(con.questions.map((q) => q.id), ['nuevo1', 'nuevo2']);
+  // Sin la bandera, personas sigue heredando "*" como antes.
+  const personas = await resolver('24', cfgBase);
+  assert.deepEqual(personas.questions.map((q) => q.id), ['todos1']);
+});
+
+test('clasificarProducto: RCV y patrimonial ya piden cuestionario si están configurados', () => {
+  const { clasificarProducto } = require('../src/config/productosScoring');
+  assert.equal(clasificarProducto({ cproducto: '24', cramo: 18 }).cuestionario, true);
+  assert.equal(clasificarProducto({ cproducto: '88', cramo: 28 }).cuestionario, true);
 });
 
 test('Salud (14) y Combinado (51) siguen leyendo su ramo, aunque exista el mapa', async () => {

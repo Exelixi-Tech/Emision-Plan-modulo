@@ -253,7 +253,7 @@ async function resolveQuestionsForPlan(cplan, opts = {}) {
       // Producto elegido en el selector del panel (healthProductoRamo): solo si ninguna lista
       // por variable de entorno lo reconoce; esas siguen mandando.
       if (!consulted && prod) {
-        const ramoMapeado = ramoForProductoConfig(cfg, prod);
+        const ramoMapeado = ramoForProductoConfig(cfg, prod, { soloExacto: opts.soloProducto === true });
         if (ramoMapeado) {
           cramo = ramoMapeado;
           consulted = { kind: 'panel', questions: [], cramo: ramoMapeado };

@@ -36,8 +36,8 @@ const norm = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g,
 
 /**
  * Tipo de flujo de emisión y si ese flujo muestra el cuestionario de salud.
- * Solo el wizard de personas (FuneralPlansApp: funerario, vida, AP, salud) pide el cuestionario;
- * RCV (RcvPlansApp) y patrimoniales (PatrimonialPlansApp) no lo tienen.
+ * Todos los flujos del módulo (personas, RCV, cotización RCV, patrimoniales, proveedor) piden el
+ * cuestionario si el producto está configurado en el panel; si no, siguen como siempre.
  * Misma regla que Nexus (portal-sis-product.mapper inferFlow) más los ramos de personas.
  * @returns {{ tipo: 'personas'|'rcv'|'patrimonial', cuestionario: boolean }}
  */
@@ -46,9 +46,9 @@ function clasificarProducto({ cproducto, cramo, ramoPlan, xform, enLista }) {
   const xf = String(xform || '').toLowerCase();
   if (enLista || ramos.some((r) => RAMOS_PERSONAS.has(r))) return { tipo: 'personas', cuestionario: true };
   if (xf.includes('rcv') || xf === 'automobile' || cproducto === CPRODUCTO_RCV || ramos.some((r) => RAMOS_RCV.has(r))) {
-    return { tipo: 'rcv', cuestionario: false };
+    return { tipo: 'rcv', cuestionario: true };
   }
-  return { tipo: 'patrimonial', cuestionario: false };
+  return { tipo: 'patrimonial', cuestionario: true };
 }
 
 /**
