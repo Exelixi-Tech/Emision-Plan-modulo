@@ -24,3 +24,7 @@ test('sin nombre ni producto queda vacío (como antes)', () => {
   assert.equal(cproductoEfectivo({}), '');
   assert.equal(cproductoEfectivo({}, '57'), '57');
 });
+
+test('emisión: respaldo del plan elegido y sin dato no fuerza otro', () => {
+  assert.equal(cproductoEfectivo({ xproducto: 'Vida Individual' }, '76'), '76');
+});
