@@ -210,8 +210,30 @@ applyDefaultScores(AP, DEFAULT_SCORES.ap);
 function storedRamoKey(cramo) {
   const n = Number(cramo);
   if (n === 45 || n === 9) return '9';
-  if (n === 1 || n === 5 || n === 7 || n === 51) return String(n);
+  // Cualquier ramo numérico: solo se usa si tiene lista guardada en product_config (selector del panel).
+  if (Number.isInteger(n) && n > 0) return String(n);
   return '';
+}
+
+/**
+ * Ramo con que se guarda el cuestionario de un producto elegido en el selector del panel
+ * (product_config.healthProductoRamo = { "<cproducto>": ramo, "*": ramo }).
+ * "*" aplica a los productos que no tienen cuestionario propio ni mapa. Solo se consulta cuando
+ * el cproducto no está en las listas por variable de entorno (esas siguen mandando).
+ * @param {object | null | undefined} cfg product_config de Emisión
+ * @param {unknown} cproducto
+ * @returns {number | null}
+ */
+function ramoForProductoConfig(cfg, cproducto) {
+  const prod = String(cproducto ?? '').trim();
+  const map = cfg?.healthProductoRamo;
+  if (!prod || !map || typeof map !== 'object' || Array.isArray(map)) return null;
+  for (const key of [prod, '*']) {
+    if (!Object.prototype.hasOwnProperty.call(map, key)) continue;
+    const n = Number(map[key]);
+    if (Number.isInteger(n) && n > 0) return n;
+  }
+  return null;
 }
 
 /**
@@ -316,6 +338,7 @@ module.exports = {
   catalogForProducto,
   productLabelFromMeta,
   questionsStoredForRamo,
+  ramoForProductoConfig,
   scoringRulesStoredForRamo,
   FUNERARIO,
 };

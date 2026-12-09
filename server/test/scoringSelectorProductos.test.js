@@ -1,0 +1,90 @@
+/**
+ * Selector de productos del scoring: healthProductoRamo (product_config) decide el ramo del
+ * cuestionario de un producto sin lista por variable de entorno. 7 y 51 no cambian.
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  catalogForProducto,
+  questionsStoredForRamo,
+  ramoForProductoConfig,
+  scoringRulesStoredForRamo,
+} = require('../src/config/healthQuestionsByRamo');
+const nexus = require('../src/services/nexusProductConfig');
+const { resolveQuestionsForPlan } = require('../src/config/funeralHealthQuestions');
+
+const p = (id) => ({ id, type: 'boolean', label: id, required: true, plans: ['*'] });
+const reglas = { rangesEnabled: true, ranges: { emit: { min: 0, max: 29 } } };
+const cfgBase = {
+  healthQuestionsByRamo: { 7: [p('salud1')], 51: [p('comb1')], 60: [p('nuevo1'), p('nuevo2')], 999: [p('todos1')] },
+  healthScoringRulesByRamo: { 60: reglas },
+  healthProductoRamo: { 60: '60', '*': '999' },
+};
+
+test('storedRamoKey acepta cualquier ramo numérico con lista guardada; 7, 51 y 45 siguen igual', () => {
+  assert.deepEqual(questionsStoredForRamo(cfgBase, 60).map((q) => q.id), ['nuevo1', 'nuevo2']);
+  assert.deepEqual(questionsStoredForRamo(cfgBase, 7).map((q) => q.id), ['salud1']);
+  assert.deepEqual(questionsStoredForRamo(cfgBase, 51).map((q) => q.id), ['comb1']);
+  assert.deepEqual(scoringRulesStoredForRamo(cfgBase, 60), reglas);
+  assert.equal(questionsStoredForRamo(cfgBase, 18), null);
+  assert.equal(questionsStoredForRamo(cfgBase, 'x'), null);
+  assert.equal(questionsStoredForRamo({ healthQuestionsByRamo: { 9: [p('f')] } }, 45).length, 1);
+});
+
+test('ramoForProductoConfig: producto propio, luego "*", si no null', () => {
+  assert.equal(ramoForProductoConfig(cfgBase, '60'), 60);
+  assert.equal(ramoForProductoConfig(cfgBase, '88'), 999);
+  assert.equal(ramoForProductoConfig({ healthProductoRamo: { 60: 60 } }, '88'), null);
+  assert.equal(ramoForProductoConfig({}, '60'), null);
+  assert.equal(ramoForProductoConfig(cfgBase, ''), null);
+});
+
+test('las listas por variable de entorno siguen mandando (51 combinado, 14 salud)', () => {
+  assert.equal(catalogForProducto('51').cramo, 51);
+  assert.equal(catalogForProducto('14').cramo, 7);
+  assert.equal(catalogForProducto('60'), null);
+});
+
+async function resolver(cproducto, cfg) {
+  const original = nexus.fetchProductConfig;
+  nexus.fetchProductConfig = async () => cfg;
+  const log = console.log;
+  console.log = () => {};
+  try {
+    return await resolveQuestionsForPlan('1', { cproducto, empresaId: 7 });
+  } finally {
+    console.log = log;
+    nexus.fetchProductConfig = original;
+  }
+}
+
+test('producto elegido en el selector usa su cuestionario y su semáforo', async () => {
+  const r = await resolver('60', cfgBase);
+  assert.equal(r.source, 'nexus-ramo');
+  assert.deepEqual(r.questions.map((q) => q.id), ['nuevo1', 'nuevo2']);
+  assert.equal(r.scoringRules.ranges.emit.max, 29);
+});
+
+test('"Todos": un producto sin mapa propio usa el ramo de "*"', async () => {
+  const r = await resolver('88', cfgBase);
+  assert.deepEqual(r.questions.map((q) => q.id), ['todos1']);
+});
+
+test('sin mapa, un producto desconocido sigue sin cuestionario (como antes)', async () => {
+  const r = await resolver('88', { healthQuestionsByRamo: { 7: [p('salud1')] } });
+  assert.equal(r.source, 'sin-cuestionario');
+  assert.deepEqual(r.questions, []);
+});
+
+test('Salud (14) y Combinado (51) siguen leyendo su ramo, aunque exista el mapa', async () => {
+  const salud = await resolver('14', cfgBase);
+  assert.deepEqual(salud.questions.map((q) => q.id), ['salud1']);
+  const comb = await resolver('51', cfgBase);
+  assert.deepEqual(comb.questions.map((q) => q.id), ['comb1']);
+  assert.equal(comb.source, 'nexus-ramo');
+});
+
+test('mapa apuntando al ramo de otro: producto 52 -> ramo 7 (copia sin duplicar lista)', async () => {
+  const r = await resolver('52', { ...cfgBase, healthProductoRamo: { 52: 7 } });
+  assert.deepEqual(r.questions.map((q) => q.id), ['salud1']);
+});
