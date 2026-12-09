@@ -25,6 +25,7 @@ const funeralSubmissionRoutes = require('./routes/funeralSubmission');
 const patrimonialRoutes = require('./routes/patrimonial');
 const patrimonialSubmissionRoutes = require('./routes/patrimonialSubmission');
 const rcvCotizacionRoutes = require('./routes/rcvCotizacion');
+const paymentLinksRoutes = require('./routes/paymentLinks');
 const nexusAuth      = require('./middleware/nexusAuth');
 
 const app = express();
@@ -71,6 +72,8 @@ app.use('/api/patrimonial', nexusAuth, patrimonialSubmissionRoutes);
 app.use('/api/exelixi', nexusAuth, exelixiRoutes);
 // Emitir RCV desde cotización de SysIP (cotizacionID en la metadata del token).
 app.use('/api/rcv-cotizacion', nexusAuth, rcvCotizacionRoutes);
+// Emisión pendiente + generación de enlace de pago diferido
+app.use('/api/payment-links', nexusAuth, paymentLinksRoutes);
 // Cotizaciones y emisiones La Mundial. emitGuard solo toma POST /policies/emit del flujo de cotización;
 // sin cotizacionID en el token ni comprobante en el state hace next() y sigue la emisión RCV de siempre.
 app.use('/api', nexusAuth, rcvCotizacionRoutes.emitGuard, emisionRoutes);
