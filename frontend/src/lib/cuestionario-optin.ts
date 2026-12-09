@@ -31,7 +31,7 @@ export function cproductoConsultable(cproducto: unknown): boolean {
   return /^\d+$/.test(String(cproducto ?? '').trim());
 }
 
-interface Entrada { promesa: Promise<HealthQuestion[]>; falloEn?: number }
+interface Entrada { promesa: Promise<HealthQuestion[]>; falloEn?: number; resultado?: HealthQuestion[] }
 const cache = new Map<string, Entrada>();
 
 export function limpiarCacheCuestionario(): void {
@@ -73,8 +73,32 @@ export function consultarCuestionario(
     .then((qs) => (Array.isArray(qs) ? qs : []))
     .catch((err) => fallo('error al consultar las preguntas', err));
   entrada.promesa = Promise.race([consulta, limite]).finally(() => { if (timer) clearTimeout(timer); });
+  entrada.promesa = entrada.promesa.then((qs) => { entrada.resultado = qs; return qs; });
   cache.set(key, entrada);
   return entrada.promesa;
+}
+
+export type EstadoCuestionario =
+  | { estado: 'listo'; preguntas: HealthQuestion[] }
+  | { estado: 'pendiente' }
+  | { estado: 'ninguno' };
+
+/**
+ * Lo que ya se sabe sin ir a la red: 'listo' (respuesta o fallo reciente en caché), 'pendiente'
+ * (consulta en vuelo) o 'ninguno' (nunca consultado o fallo vencido: conviene reconsultar en segundo plano).
+ */
+export function estadoCuestionario(
+  q: ConsultaCuestionario,
+  opts: { now?: () => number } = {},
+): EstadoCuestionario {
+  const cplan = String(q.cplan ?? '').trim();
+  const cproducto = String(q.cproducto ?? '').trim();
+  if (!cplan || !cproductoConsultable(cproducto)) return { estado: 'listo', preguntas: [] };
+  const e = cache.get(`${cplan}|${cproducto}|${q.cramo ?? ''}`);
+  if (!e) return { estado: 'ninguno' };
+  const now = opts.now ?? Date.now;
+  if (e.falloEn !== undefined && now() - e.falloEn >= FALLO_TTL_MS) return { estado: 'ninguno' };
+  return e.resultado ? { estado: 'listo', preguntas: e.resultado } : { estado: 'pendiente' };
 }
 
 export interface PersonaCuestionario {

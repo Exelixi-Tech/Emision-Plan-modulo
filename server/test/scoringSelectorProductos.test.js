@@ -187,3 +187,9 @@ test('GET /productos-scoring responde la lista por HTTP (router real con planes 
     delete require.cache[rutaPersonas];
   }
 });
+
+test('soloProducto: no hereda el cuestionario de fábrica de Vida/AP aunque el cproducto esté en las listas por entorno', async () => {
+  const r = await resolver('76', cfgBase, { soloProducto: true });
+  assert.equal(r.source, 'sin-cuestionario');
+  assert.deepEqual(r.questions, []);
+});

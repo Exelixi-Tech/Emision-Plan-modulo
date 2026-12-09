@@ -219,7 +219,7 @@ export function opcionesProductos(
   nombres: Record<string, string> = {},
 ): OpcionProducto[] {
   const out: OpcionProducto[] = [
-    { value: VALOR_TODOS, label: '* Todos los productos sin cuestionario propio', nombre: 'Todos los productos', ramo: productoRamo['*'] || '', ramoTexto: '', cuestionario: true },
+    { value: VALOR_TODOS, label: '* Todos los productos sin cuestionario propio (solo personas)', nombre: 'Todos los productos', ramo: productoRamo['*'] || '', ramoTexto: '', cuestionario: true },
   ];
   const vistos = new Set<string>([VALOR_TODOS]);
   for (const p of catalogo) {

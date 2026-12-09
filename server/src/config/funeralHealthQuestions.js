@@ -212,7 +212,8 @@ async function resolveQuestionsForPlan(cplan, opts = {}) {
   // Preguntas solo por producto del SSO (76 vida, 78/79 AP, 14/15 salud, 51 combinado familiar,
   // 57 funerario). Otro producto (4 en 1…) no hereda el cuestionario por el ramo de su plan.
   // Sin producto en el SSO se usa el ramo, como antes.
-  const byProducto = catalogForProducto(prod);
+  // soloProducto (RCV/patrimoniales): ignora los catálogos de fábrica; solo cuenta lo configurado en el panel.
+  const byProducto = opts.soloProducto === true ? null : catalogForProducto(prod);
   let cramo = byProducto ? byProducto.cramo : resolveHealthCramo(opts, meta);
   let consulted = byProducto || (prod ? null : catalogForConsultedRamo(cramo));
   let ramoDirecto =

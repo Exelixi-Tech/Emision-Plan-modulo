@@ -393,7 +393,7 @@ export function EmisionConfigPanel() {
     }
     if (
       r.producto === '*' &&
-      !window.confirm('Esto aplica el cuestionario a todos los productos que no tienen uno propio. ¿Continuar?')
+      !window.confirm('Esto aplica el cuestionario a todos los productos de personas que no tienen uno propio (RCV y patrimoniales requieren su producto configurado). ¿Continuar?')
     ) return;
     const prod = r.producto;
     setProductoRamo(r.mapa);

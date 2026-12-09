@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   consultarCuestionario,
+  estadoCuestionario,
   cproductoConsultable,
   cuestionarioExtra,
   insuredsParaCuestionario,
@@ -88,4 +89,25 @@ test('asegurados: tomador y, si es otra persona, el asegurado; extra con las res
   };
   assert.equal(ex.cuestionario.completado, true);
   assert.deepEqual(ex.cuestionario.healthAnswersByInsured, { 'V-123': { a: true } });
+});
+
+test('estadoCuestionario: ninguno, pendiente, listo y fallo vencido sin esperar la red', async () => {
+  limpiarCacheCuestionario();
+  const q = { cplan: '7', cproducto: '24' };
+  assert.equal(estadoCuestionario(q).estado, 'ninguno');
+  let fin!: (v: typeof preg) => void;
+  const lenta: FetchPreguntas = () => new Promise((r) => { fin = r; });
+  const p = consultarCuestionario(q, lenta, { log });
+  assert.equal(estadoCuestionario(q).estado, 'pendiente');
+  await Promise.resolve();
+  fin(preg);
+  await p;
+  const st = estadoCuestionario(q);
+  assert.equal(st.estado, 'listo');
+  assert.equal(st.estado === 'listo' && st.preguntas.length, preg.length);
+  assert.equal(estadoCuestionario({ cplan: '7', cproducto: 'EMB' }).estado, 'listo');
+  const mal: FetchPreguntas = async () => { throw new Error('x'); };
+  await consultarCuestionario({ cplan: '8', cproducto: '24' }, mal, { log, now: () => 0 });
+  assert.equal(estadoCuestionario({ cplan: '8', cproducto: '24' }, { now: () => 1000 }).estado, 'listo');
+  assert.equal(estadoCuestionario({ cplan: '8', cproducto: '24' }, { now: () => 60_000 }).estado, 'ninguno');
 });
