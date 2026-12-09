@@ -59,21 +59,26 @@ function isCombinadoSubmission({ authMetadata, metadata, body, selectedPlan, cra
   ).trim();
   const effectiveCproducto = authProd || bodyProd;
 
-  if (effectiveCproducto && catalogForProducto(effectiveCproducto)?.kind === 'combinado') {
-    return { isCombinado: true, cproducto: effectiveCproducto };
+  if (effectiveCproducto) {
+    // Si hay un cproducto explícito, manda sobre cramo: otro producto que eventualmente use
+    // ramo 51 no se trata como Combinado Familiar.
+    return {
+      isCombinado: catalogForProducto(effectiveCproducto)?.kind === 'combinado',
+      cproducto: effectiveCproducto,
+    };
   }
 
   const authRamo = Number(authMetadata?.cramo);
   if (Number.isFinite(authRamo) && authRamo === COMBINADO_RAMO) {
-    return { isCombinado: true, cproducto: effectiveCproducto || COMBINADO_CPRODUCTO_DEFAULT };
+    return { isCombinado: true, cproducto: COMBINADO_CPRODUCTO_DEFAULT };
   }
 
   const candidateRamo = Number(cramo ?? body?.cramo ?? selectedPlan?.cramo);
   if (Number.isFinite(candidateRamo) && candidateRamo === COMBINADO_RAMO) {
-    return { isCombinado: true, cproducto: effectiveCproducto || COMBINADO_CPRODUCTO_DEFAULT };
+    return { isCombinado: true, cproducto: COMBINADO_CPRODUCTO_DEFAULT };
   }
 
-  return { isCombinado: false, cproducto: effectiveCproducto };
+  return { isCombinado: false, cproducto: '' };
 }
 
 /**
@@ -95,6 +100,7 @@ async function validateCombinadoSubmission(input) {
   const {
     cplan,
     selectedPlan = {},
+    selectedProveedor = null,
     cproveedor,
     cramo,
     authMetadata = {},
@@ -191,14 +197,21 @@ async function validateCombinadoSubmission(input) {
   }
 
   // 2. Revalidar proveedor contra la lista autoritativa para ese plan + ramo 51
-  const clientProvObj =
+  const planProvObj =
     selectedPlan?.proveedor && typeof selectedPlan.proveedor === 'object'
       ? selectedPlan.proveedor
       : null;
+  const directProvObj =
+    selectedProveedor && typeof selectedProveedor === 'object'
+      ? selectedProveedor
+      : null;
+  const clientProvObj = directProvObj || planProvObj;
   const rawProvId =
     cproveedor ??
-    clientProvObj?.cci_rif ??
-    clientProvObj?.cproveedor ??
+    directProvObj?.cci_rif ??
+    directProvObj?.cproveedor ??
+    planProvObj?.cci_rif ??
+    planProvObj?.cproveedor ??
     '';
   if (!String(rawProvId ?? '').trim()) {
     throw buildValidationError(
@@ -207,19 +220,20 @@ async function validateCombinadoSubmission(input) {
       400,
     );
   }
-  // Si vienen ambos (body.cproveedor y selectedPlan.proveedor.cci_rif), deben coincidir.
-  if (
-    cproveedor != null &&
-    String(cproveedor).trim() !== '' &&
-    clientProvObj?.cci_rif != null &&
-    String(clientProvObj.cci_rif).trim() !== '' &&
-    !sameProveedorId(cproveedor, clientProvObj.cci_rif)
-  ) {
-    throw buildValidationError(
-      'INVALID_COMBINADO_PROVEEDOR',
-      'El proveedor indicado no coincide con el proveedor asociado al plan.',
-      400,
-    );
+  // Si vienen múltiples fuentes de proveedor (cproveedor, selectedProveedor, selectedPlan.proveedor), deben coincidir.
+  const allProvIds = [
+    cproveedor,
+    directProvObj?.cci_rif ?? directProvObj?.cproveedor,
+    planProvObj?.cci_rif ?? planProvObj?.cproveedor,
+  ].filter((v) => v != null && String(v).trim() !== '');
+  for (let i = 1; i < allProvIds.length; i += 1) {
+    if (!sameProveedorId(allProvIds[0], allProvIds[i])) {
+      throw buildValidationError(
+        'INVALID_COMBINADO_PROVEEDOR',
+        'El proveedor indicado no coincide con el proveedor asociado al plan.',
+        400,
+      );
+    }
   }
 
   let proveedores = [];
@@ -292,8 +306,64 @@ async function validateCombinadoSubmission(input) {
   };
 }
 
+/**
+ * Helper reutilizable para endpoints que reciben `state` del wizard
+ * (`POST /api/personas/validacion` y `POST /api/personas/emision`), asegurando que el flujo
+ * sin cuestionario (`advanceSinCuestionario`) y la emisión directa pasen exactamente por la
+ * misma revalidación de Combinado Familiar (producto/ramo 51) que `/api/funeral/submissions`.
+ *
+ * @param {{
+ *   state?: object,
+ *   plan?: string,
+ *   cramo?: unknown,
+ *   authMetadata?: object,
+ *   deps?: { getPlanesPer?: Function, getValrepProveedores?: Function }
+ * }} params
+ */
+async function validateCombinadoFromWizardState({
+  state,
+  plan,
+  cramo,
+  authMetadata = {},
+  deps = {},
+}) {
+  const safeState = state && typeof state === 'object' ? state : {};
+  const selectedPlan =
+    safeState.selectedPlan && typeof safeState.selectedPlan === 'object'
+      ? safeState.selectedPlan
+      : {};
+  const selectedProveedor =
+    safeState.selectedProveedor && typeof safeState.selectedProveedor === 'object'
+      ? safeState.selectedProveedor
+      : safeState.proveedor && typeof safeState.proveedor === 'object'
+        ? safeState.proveedor
+        : null;
+  const metadata =
+    safeState.metadataCanal && typeof safeState.metadataCanal === 'object'
+      ? safeState.metadataCanal
+      : {};
+  const cplan = String(plan ?? selectedPlan.cplan ?? '').trim();
+
+  return validateCombinadoSubmission({
+    cplan,
+    selectedPlan,
+    selectedProveedor,
+    cproveedor: safeState.cproveedor,
+    cramo: cramo ?? metadata.cramo ?? selectedPlan.cramo,
+    authMetadata: authMetadata && typeof authMetadata === 'object' ? authMetadata : {},
+    metadata,
+    body: {
+      cproducto: metadata.cproducto ?? selectedPlan.cproducto,
+      cramo: cramo ?? metadata.cramo ?? selectedPlan.cramo,
+      cproveedor: safeState.cproveedor,
+    },
+    deps,
+  });
+}
+
 module.exports = {
   COMBINADO_RAMO,
   isCombinadoSubmission,
   validateCombinadoSubmission,
+  validateCombinadoFromWizardState,
 };

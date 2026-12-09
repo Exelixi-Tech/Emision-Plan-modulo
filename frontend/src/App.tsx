@@ -29,15 +29,20 @@ const PROVEEDOR_CPRODUCTOS = new Set(
 );
 
 /**
- * Plan Proveedor / Combinado Familiar: cproducto o cramo SSO 51, o producto proveedor/combinado familiar.
+ * Plan Proveedor / Combinado Familiar: cproducto SSO 51, o cramo SSO 51 solo cuando el SSO
+ * no declara explícitamente otro cproducto distinto, o producto proveedor/combinado familiar.
  * `?flow=proveedor` solo vale en desarrollo local: en QA/producción abriría el flujo con cualquier producto.
  */
 function isProveedorFlow(): boolean {
   // Desactivado (variable vacia): ni el cproducto, ni el cramo, ni el producto, ni ?flow= abren el flujo nuevo.
   if (PROVEEDOR_CPRODUCTOS.size === 0) return false;
-  if (PROVEEDOR_CPRODUCTOS.has(resolveSsoCproducto())) return true;
-  const ssoCramo = resolveSsoCramo();
-  if (ssoCramo != null && PROVEEDOR_CPRODUCTOS.has(String(ssoCramo))) return true;
+  const ssoCproducto = resolveSsoCproducto();
+  if (PROVEEDOR_CPRODUCTOS.has(ssoCproducto)) return true;
+  // Si el SSO declara otro cproducto explícito distinto, no usar el fallback por cramo=51.
+  if (!ssoCproducto) {
+    const ssoCramo = resolveSsoCramo();
+    if (ssoCramo != null && PROVEEDOR_CPRODUCTOS.has(String(ssoCramo))) return true;
+  }
   if (PROVEEDOR_PRODUCTS.has(getProductId())) return true;
   if (isCombinadoFamiliar()) return true;
   if (!import.meta.env.DEV) return false;

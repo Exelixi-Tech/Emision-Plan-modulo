@@ -24,5 +24,25 @@ export function toastPersonasBlocked(err: unknown) {
     );
     return;
   }
+  if (
+    code === 'INVALID_COMBINADO_PLAN' ||
+    code === 'MISSING_COMBINADO_PROVEEDOR' ||
+    code === 'INVALID_COMBINADO_PROVEEDOR'
+  ) {
+    toast.error(
+      'Plan o proveedor no válido',
+      msg || 'El plan o el proveedor seleccionado no corresponde a Combinado Familiar. Recarga la selección e intenta de nuevo.',
+      8000,
+    );
+    return;
+  }
+  if (code === 'COMBINADO_VALIDATION_UNAVAILABLE') {
+    toast.error(
+      'No se pudo validar la selección',
+      msg || 'El servicio de validación no está disponible en este momento. Intenta nuevamente.',
+      8000,
+    );
+    return;
+  }
   toast.error('No se puede continuar', msg);
 }

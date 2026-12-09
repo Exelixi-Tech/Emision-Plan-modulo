@@ -10,6 +10,7 @@ import {
   fetchFuneralHealthQuestions,
   saveFuneralHealthAnswers,
   submitFuneralPolicyReview,
+  validateFuneralEmission,
   type HealthQuestion,
 } from '../lib/api';
 import {
@@ -30,7 +31,7 @@ import {
 import { EmissionPlanShell } from './EmissionPlanShell';
 import { AlertTriangle, CheckCircle, RefreshCw, ShieldCheck } from 'lucide-react';
 import { Button } from '../components/ui/Button';
-import type { Plan } from '../types';
+import type { Plan, ProveedorItem } from '../types';
 
 /**
  * Paso 4 — Plan con Proveedor de Servicio.
@@ -154,31 +155,33 @@ export default function ProveedorPlansApp() {
     }));
 
   /** Datos del proveedor para el siguiente módulo (Pagos los usa para registrarlo en adproveedor). */
-  function proveedorAdvancePatch(plan: Plan) {
+  function proveedorAdvancePatch(plan: Plan, authorizedProveedor?: ProveedorItem) {
     const snap = useWizardStore.getState();
+    const prov = authorizedProveedor ?? snap.selectedProveedor;
     return {
-      cproveedor: String(snap.cproveedor),
-      xproveedor: snap.xproveedor,
-      cplan_proveedor: snap.cplan_proveedor,
-      cramo_proveedor: snap.cramo_proveedor,
-      cclave_num: snap.cclave_num,
-      itiposerv: snap.itiposerv,
-      selectedProveedor: snap.selectedProveedor,
+      cproveedor: String(prov?.cci_rif ?? snap.cproveedor),
+      xproveedor: prov?.xproveedor ?? snap.xproveedor,
+      cplan_proveedor: prov?.cplan ?? snap.cplan_proveedor,
+      cramo_proveedor: prov?.cramo ?? snap.cramo_proveedor,
+      cclave_num: prov?.cclave_num ?? snap.cclave_num,
+      itiposerv: prov?.itiposerv ?? snap.itiposerv,
+      selectedProveedor: prov,
       selectedPlan: plan,
     };
   }
 
-  /** Sin cuestionario: sigue a Pagos como siempre. */
-  async function advanceSinCuestionario() {
+  /** Sin cuestionario: tras revalidar plan y proveedor en el servidor, sigue a Pagos. */
+  async function advanceSinCuestionario(authorizedProveedor?: ProveedorItem) {
     if (!selectedPlan) return;
+    const providerLabel = authorizedProveedor?.xproveedor || xproveedor || 'Proveedor de servicio';
     toast.success(
       '¡Plan y Proveedor listos!',
-      `Plan: ${selectedPlan.name} · Proveedor: ${xproveedor || 'Proveedor de servicio'}`,
+      `Plan: ${selectedPlan.name} · Proveedor: ${providerLabel}`,
       6000,
     );
 
     if (typeof window !== 'undefined' && window.__bridgeAdvance) {
-      await window.__bridgeAdvance(proveedorAdvancePatch(selectedPlan));
+      await window.__bridgeAdvance(proveedorAdvancePatch(selectedPlan, authorizedProveedor));
     } else {
       setConfirmed(true);
     }
@@ -239,9 +242,31 @@ export default function ProveedorPlansApp() {
           }
           return qs;
         },
-        onResolvedNoQuestions: async (patch) => {
+        validateBeforeAdvance: async () => {
+          const current = useWizardStore.getState();
+          const validationRes = await validateFuneralEmission({
+            state: {
+              tomador: current.tomador,
+              funeral: current.funeral,
+              selectedPlan: {
+                ...selectedPlan,
+                cramo: questionnaire.cramo,
+                cproducto: questionnaire.cproducto,
+                ...(current.selectedProveedor ? { proveedor: current.selectedProveedor } : {}),
+              },
+              sameInsured: current.sameInsured,
+              asegurado: current.asegurado,
+              metadataCanal: current.metadataCanal,
+              cproveedor: current.cproveedor,
+              selectedProveedor: current.selectedProveedor,
+            },
+            plan: selectedPlan.cplan,
+          });
+          return { authorizedProveedor: validationRes.authorizedProveedor };
+        },
+        onResolvedNoQuestions: async (patch, validationResult) => {
           setFuneral(patch);
-          await advanceSinCuestionario();
+          await advanceSinCuestionario(validationResult?.authorizedProveedor);
         },
         onOpenHealthModal: (qs) => {
           setHealthQuestions(qs);
@@ -251,6 +276,9 @@ export default function ProveedorPlansApp() {
           setQuestionsStatus('error');
           setQuestionsError(message);
           toast.error('Error al cargar preguntas', message);
+        },
+        onValidationError: (err) => {
+          toastPersonasBlocked(err);
         },
       });
     } finally {

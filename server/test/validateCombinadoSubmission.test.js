@@ -1,6 +1,12 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { validateCombinadoSubmission } = require('../src/services/validateCombinadoSubmission');
+const express = require('express');
+const {
+  validateCombinadoSubmission,
+  validateCombinadoFromWizardState,
+} = require('../src/services/validateCombinadoSubmission');
+const personasClient = require('../src/services/personasClient');
+const nestApiClient = require('../src/services/nestApiClient');
 
 const PLANES_51 = [
   { cplan: 'COMBF1', xplan: '10.000 Combinado Familiar Individual', cramo: 51 },
@@ -36,7 +42,7 @@ function makeDeps(overrides = {}) {
   };
 }
 
-test('producto distinto a 51 (ej. Funerario 57) no ejecuta validación de Combinado', async () => {
+test('producto distinto a 51 (ej. Funerario 57 u otro cproducto con cramo 51) no ejecuta validación de Combinado', async () => {
   let called = false;
   const res = await validateCombinadoSubmission({
     cplan: 'FUN1',
@@ -48,6 +54,19 @@ test('producto distinto a 51 (ej. Funerario 57) no ejecuta validación de Combin
     },
   });
   assert.equal(res.validated, false);
+  assert.equal(called, false);
+
+  // Otro cproducto explícito aunque comparta cramo 51: manda cproducto.
+  const otherWithRamo51 = await validateCombinadoSubmission({
+    cplan: 'OTRO1',
+    cramo: 51,
+    authMetadata: { cproducto: '82', cramo: 51 },
+    deps: {
+      getPlanesPer: async () => { called = true; return { planes: [] }; },
+      getValrepProveedores: async () => { called = true; return []; },
+    },
+  });
+  assert.equal(otherWithRamo51.validated, false);
   assert.equal(called, false);
 });
 
@@ -187,4 +206,163 @@ test('producto 51: fail-closed (502) si falla la consulta al catálogo de planes
       }),
     (err) => err.code === 'COMBINADO_VALIDATION_UNAVAILABLE' && err.httpStatus === 502,
   );
+});
+
+test('validateCombinadoFromWizardState: valida state completo del flujo sin cuestionario y rechaza discrepancias', async () => {
+  const ok = await validateCombinadoFromWizardState({
+    state: {
+      selectedPlan: { cplan: 'COMBF1', cramo: 51 },
+      cproveedor: '309549570',
+      selectedProveedor: { cci_rif: 309549570, cclave_num: 1, itiposerv: 'MED' },
+      metadataCanal: { cproducto: '51', cramo: 51 },
+    },
+    plan: 'COMBF1',
+    authMetadata: { cproducto: '51', cramo: 51 },
+    deps: makeDeps(),
+  });
+  assert.equal(ok.validated, true);
+  assert.equal(ok.authorizedProveedor.xproveedor, 'CENTRO MEDICO INTEGRA');
+
+  // Discrepancia entre state.cproveedor y state.selectedProveedor.cci_rif
+  await assert.rejects(
+    () =>
+      validateCombinadoFromWizardState({
+        state: {
+          selectedPlan: { cplan: 'COMBF1', cramo: 51 },
+          cproveedor: '309549570',
+          selectedProveedor: { cci_rif: 999999999, cclave_num: 1, itiposerv: 'MED' },
+          metadataCanal: { cproducto: '51', cramo: 51 },
+        },
+        plan: 'COMBF1',
+        authMetadata: { cproducto: '51', cramo: 51 },
+        deps: makeDeps(),
+      }),
+    (err) => err.code === 'INVALID_COMBINADO_PROVEEDOR' && err.httpStatus === 400,
+  );
+});
+
+test('HTTP POST /api/personas/validacion y /emision (flujo sin cuestionario): rechazan manipulación de plan/proveedor y permiten válidos', async () => {
+  // Stub temporal sobre personasClient y nestApiClient antes de cargar el router.
+  const origGetPlanesPer = personasClient.getPlanesPer;
+  const origValidateEmission = personasClient.validateEmissionPerson;
+  const origGetCotizacion = personasClient.getCotizacionPer;
+  const origGetProveedores = nestApiClient.getValrepProveedores;
+
+  let validateEmissionCalls = 0;
+  let cotizacionCalls = 0;
+
+  personasClient.getPlanesPer = async () => ({ planes: PLANES_51 });
+  personasClient.validateEmissionPerson = async () => {
+    validateEmissionCalls += 1;
+    return { ok: true, result: { valid: true } };
+  };
+  personasClient.getCotizacionPer = async () => {
+    cotizacionCalls += 1;
+    return { mprima: 120, mprimaext: 120, ptasa: 1 };
+  };
+  nestApiClient.getValrepProveedores = async () => PROVEEDORES_COMBF1;
+
+  // Recargar módulos dependientes para que tomen los stubs (validateCombinadoSubmission captura getValrepProveedores al importar).
+  const valPath = require.resolve('../src/services/validateCombinadoSubmission');
+  const personasRoutePath = require.resolve('../src/routes/personas');
+  delete require.cache[valPath];
+  delete require.cache[personasRoutePath];
+
+  const personasRouter = require('../src/routes/personas');
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.nexusMetadata = { cproducto: '51', cramo: 51, centidad: 'P', citem: '100' };
+    next();
+  });
+  app.use('/api/personas', personasRouter);
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const baseState = {
+    tomador: { tipoDoc: 'V', identificacion: '12345678', nombre: 'LUIS', apellido: 'REYES', fechaNac: '1985-04-10', sexo: 'M' },
+    asegurado: { tipoDoc: 'V', identificacion: '12345678', nombre: 'LUIS', apellido: 'REYES', fechaNac: '1985-04-10', sexo: 'M' },
+    sameInsured: true,
+    funeral: {
+      frecuencia: 'M',
+      asegurados: [
+        { parentesco: 'T', tipoDoc: 'V', identificacion: '12345678', nombre: 'LUIS', apellido: 'REYES', fechaNac: '1985-04-10', sexo: 'M' },
+      ],
+    },
+    metadataCanal: { cproducto: '51', cramo: 51 },
+  };
+
+  try {
+    // 1. /validacion rechaza plan manipulado con 400 (sin llamar a Sis2000)
+    const rBadPlan = await fetch(`${baseUrl}/api/personas/validacion`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        plan: 'PLAN_FALSO',
+        state: { ...baseState, selectedPlan: { cplan: 'PLAN_FALSO', cramo: 51 }, cproveedor: '309549570' },
+      }),
+    });
+    const jBadPlan = await rBadPlan.json();
+    assert.equal(rBadPlan.status, 400);
+    assert.equal(jBadPlan.code, 'INVALID_COMBINADO_PLAN');
+    assert.equal(validateEmissionCalls, 0);
+
+    // 2. /validacion rechaza proveedor manipulado con 400
+    const rBadProv = await fetch(`${baseUrl}/api/personas/validacion`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        plan: 'COMBF1',
+        state: { ...baseState, selectedPlan: { cplan: 'COMBF1', cramo: 51 }, cproveedor: '999999999' },
+      }),
+    });
+    const jBadProv = await rBadProv.json();
+    assert.equal(rBadProv.status, 400);
+    assert.equal(jBadProv.code, 'INVALID_COMBINADO_PROVEEDOR');
+    assert.equal(validateEmissionCalls, 0);
+
+    // 3. /validacion permite plan + proveedor válidos y devuelve authorizedProveedor
+    const rOk = await fetch(`${baseUrl}/api/personas/validacion`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        plan: 'COMBF1',
+        state: {
+          ...baseState,
+          selectedPlan: { cplan: 'COMBF1', cramo: 51 },
+          cproveedor: '309549570',
+          selectedProveedor: { cci_rif: 309549570, cclave_num: 1, itiposerv: 'MED' },
+        },
+      }),
+    });
+    const jOk = await rOk.json();
+    assert.equal(rOk.status, 200);
+    assert.equal(jOk.success, true);
+    assert.equal(jOk.authorizedProveedor?.xproveedor, 'CENTRO MEDICO INTEGRA');
+    assert.equal(validateEmissionCalls, 1);
+
+    // 4. /emision también rechaza proveedor manipulado con 400 antes de cotizar o emitir
+    const rEmitBad = await fetch(`${baseUrl}/api/personas/emision`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        state: { ...baseState, selectedPlan: { cplan: 'COMBF1', cramo: 51 }, cproveedor: '999999999' },
+      }),
+    });
+    const jEmitBad = await rEmitBad.json();
+    assert.equal(rEmitBad.status, 400);
+    assert.equal(jEmitBad.code, 'INVALID_COMBINADO_PROVEEDOR');
+    assert.equal(cotizacionCalls, 0, 'no debe cotizar ni emitir si el proveedor fue manipulado');
+  } finally {
+    server.close();
+    personasClient.getPlanesPer = origGetPlanesPer;
+    personasClient.validateEmissionPerson = origValidateEmission;
+    personasClient.getCotizacionPer = origGetCotizacion;
+    nestApiClient.getValrepProveedores = origGetProveedores;
+    delete require.cache[valPath];
+    delete require.cache[personasRoutePath];
+  }
 });

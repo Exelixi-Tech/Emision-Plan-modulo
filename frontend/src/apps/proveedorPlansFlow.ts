@@ -85,15 +85,26 @@ export interface ContinueDecisionDeps {
   questionsKnown: boolean;
   cachedQuestions: HealthQuestion[];
   fetchQuestions: (cplan: string, cramo: number, cproducto: string) => Promise<unknown>;
-  onResolvedNoQuestions: (patch: Partial<FuneralData>) => Promise<void>;
+  /**
+   * Revalidación del lado del servidor (`POST /personas/validacion`) obligatoria en el flujo
+   * sin cuestionario (`questions: []`) antes de pasar a Pagos. Garantiza que plan y proveedor
+   * pertenecen legítimamente al producto/ramo 51.
+   */
+  validateBeforeAdvance?: () => Promise<{ authorizedProveedor?: ProveedorItem } | void>;
+  onResolvedNoQuestions: (
+    patch: Partial<FuneralData>,
+    validationResult?: { authorizedProveedor?: ProveedorItem },
+  ) => Promise<void>;
   onOpenHealthModal: (questions: HealthQuestion[]) => void;
   onQuestionsError: (message: string) => void;
+  onValidationError?: (err: unknown) => void;
 }
 
 export type ContinueDecisionResult =
   | { action: 'direct_advance' }
   | { action: 'open_modal'; questions: HealthQuestion[] }
-  | { action: 'error' };
+  | { action: 'error' }
+  | { action: 'validation_error' };
 
 /**
  * Paso de continuación tras validar plan, proveedor, cotización y términos:
@@ -121,7 +132,25 @@ export async function resolveProveedorContinue(
   }
 
   if (qs.length === 0) {
-    await deps.onResolvedNoQuestions(proveedorHealthPatch(false));
+    let validationResult: { authorizedProveedor?: ProveedorItem } | undefined;
+    if (deps.validateBeforeAdvance) {
+      try {
+        const res = await deps.validateBeforeAdvance();
+        if (res && typeof res === 'object') validationResult = res;
+      } catch (err: unknown) {
+        if (deps.onValidationError) {
+          deps.onValidationError(err);
+        } else {
+          deps.onQuestionsError(
+            err instanceof Error
+              ? err.message
+              : 'No se pudo validar el plan y el proveedor en el servidor.',
+          );
+        }
+        return { action: 'validation_error' };
+      }
+    }
+    await deps.onResolvedNoQuestions(proveedorHealthPatch(false), validationResult);
     return { action: 'direct_advance' };
   }
 

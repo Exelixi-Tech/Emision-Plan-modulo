@@ -284,8 +284,10 @@ test('4. Flujo directPay sin preguntas configuradas (questions: []): muestra pri
   );
 
   let appliedPatch: Record<string, unknown> | null = null;
+  let receivedAuthorizedProv: ProveedorItem | undefined;
   let openedModal = false;
   let errored = false;
+  let serverValidated = false;
 
   const cont = await resolveProveedorContinue({
     cplan: 'COMBF1',
@@ -296,17 +298,61 @@ test('4. Flujo directPay sin preguntas configuradas (questions: []): muestra pri
     fetchQuestions: async () => {
       throw new Error('no debe volver a consultar si ya está en caché');
     },
-    onResolvedNoQuestions: async (patch) => {
+    validateBeforeAdvance: async () => {
+      serverValidated = true;
+      return { authorizedProveedor: SAMPLE_PROVEEDOR };
+    },
+    onResolvedNoQuestions: async (patch, validationResult) => {
       appliedPatch = patch as Record<string, unknown>;
+      receivedAuthorizedProv = validationResult?.authorizedProveedor;
     },
     onOpenHealthModal: () => { openedModal = true; },
     onQuestionsError: () => { errored = true; },
   });
 
   assert.equal(cont.action, 'direct_advance');
+  assert.equal(serverValidated, true, 'debe revalidar en el servidor antes de avanzar sin cuestionario');
+  assert.equal(receivedAuthorizedProv?.xproveedor, 'CENTRO MEDICO INTEGRA');
   assert.equal(openedModal, false);
   assert.equal(errored, false);
   assert.equal((appliedPatch as { healthQuestionnaireDone?: boolean } | null)?.healthQuestionnaireDone, true);
+});
+
+test('4b. Flujo sin preguntas rechazado por servidor (plan/proveedor manipulado): muestra alerta y NO avanza', async () => {
+  const invalidProvErr = Object.assign(
+    new Error('El proveedor "999999999" no está habilitado para el plan "COMBF1" (ramo 51).'),
+    { code: 'INVALID_COMBINADO_PROVEEDOR', httpStatus: 400 },
+  );
+  let advanced = false;
+  let capturedErr: unknown = null;
+
+  const res = await resolveProveedorContinue({
+    cplan: 'COMBF1',
+    cramo: 51,
+    cproducto: '51',
+    questionsKnown: true,
+    cachedQuestions: [],
+    fetchQuestions: async () => [],
+    validateBeforeAdvance: async () => {
+      throw invalidProvErr;
+    },
+    onResolvedNoQuestions: async () => {
+      advanced = true;
+    },
+    onOpenHealthModal: () => {
+      throw new Error('no debe abrir modal cuando no hay preguntas');
+    },
+    onQuestionsError: () => {
+      throw new Error('debe delegar al manejador de validación');
+    },
+    onValidationError: (err) => {
+      capturedErr = err;
+    },
+  });
+
+  assert.equal(res.action, 'validation_error');
+  assert.equal(advanced, false, 'NO debe avanzar a Pagos si el servidor rechaza plan/proveedor');
+  assert.equal(capturedErr, invalidProvErr);
 });
 
 test('5. Fallo en carga inicial de preguntas: muestra error explícito, no oculta la prima en silencio y permite reintento', async () => {
