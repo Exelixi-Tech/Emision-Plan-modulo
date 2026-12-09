@@ -6,6 +6,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   agregarProducto,
+  armarPreguntasPorRamo,
+  clavesRamoACargar,
   copiarPreguntas,
   copiarReglas,
   etiquetaRamo,
@@ -23,7 +25,7 @@ test('sin mapa ni ramos extra: el selector es el de siempre (9, 1, 5, 7, 51)', (
 
 test('un producto agregado y un ramo guardado aparecen en el selector', () => {
   const r = agregarProducto({}, '60', '60');
-  assert.deepEqual(r, { mapa: { '60': '60' }, ramo: '60' });
+  assert.deepEqual(r, { mapa: { '60': '60' }, ramo: '60', producto: '60' });
   const o = opcionesRamos(['7', '18'], r!.mapa, { '60': 'Mi producto' });
   assert.deepEqual(o.map((x) => x.key), ['9', '1', '5', '7', '51', '18', '60']);
   assert.equal(o.find((x) => x.key === '60')!.label, 'Mi producto');
@@ -77,4 +79,29 @@ test('copiar reglas del semáforo: profunda y null si no hay', () => {
   c.ranges.emit.max = 5;
   assert.equal(reglas.ranges.emit.max, 29);
   assert.equal(copiarReglas(null), null);
+});
+
+test('clavesRamoACargar: ramo guardado fuera de los fijos y del mapa (60) se carga', () => {
+  const claves = clavesRamoACargar({ '60': [{ id: 'a' }], '7': [], x: [] }, { '80': '80' });
+  for (const k of ['1', '5', '7', '9', '51', '60', '80']) assert.ok(claves.includes(k), k);
+  assert.ok(!claves.includes('x'));
+});
+
+test('armarPreguntasPorRamo: el ramo 60 y los fijos 1/5/7/9/51 llegan intactos al payload', () => {
+  const byRamo: Record<string, { id: string }[]> = {
+    '1': [{ id: 'v' }], '5': [{ id: 'ap' }], '7': [{ id: 's' }], '51': [{ id: 'cf' }], '60': [{ id: 'p60' }],
+  };
+  const out = armarPreguntasPorRamo(byRamo, [{ id: 'fun' }], (l) => l);
+  assert.deepEqual(out, { ...byRamo, '9': [{ id: 'fun' }] });
+  // flujo completo: lo que se carga es lo que se envía
+  const stored = { ...byRamo, '9': [{ id: 'fun' }] };
+  const cargado: Record<string, { id: string }[]> = {};
+  for (const k of clavesRamoACargar(stored, {})) cargado[k] = stored[k as keyof typeof stored] ?? [];
+  const payload = armarPreguntasPorRamo(cargado, cargado['9'], (l) => l);
+  assert.deepEqual(payload, stored);
+});
+
+test('agregarProducto devuelve la clave normalizada del producto', () => {
+  assert.equal(agregarProducto({}, 'P-60', '60')!.producto, '60');
+  assert.equal(agregarProducto({}, ' * ')!.producto, '*');
 });
