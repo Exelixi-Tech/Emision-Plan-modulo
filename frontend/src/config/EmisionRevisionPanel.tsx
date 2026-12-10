@@ -7,7 +7,7 @@ import {
 } from 'lucide-react';
 import { readConfigPanelContext, canalDisplayLabel } from './configPanelContext';
 import { resolveNexusApiUrl } from '../nexus/nexus-core';
-import { publicAsset } from '../lib/app-base';
+import { publicAsset, moduleApiBase } from '../lib/app-base';
 import { formatHealthScoreNumber, formatHealthScoreSigned } from '../lib/formatHealthScore';
 import { parseFuneralScoringRules } from './FuneralScoringRulesEditor';
 
@@ -220,6 +220,23 @@ function resolveDocUrl(url: string): string {
   }
 }
 
+/** URLs canónicas (sin firma) de /files que la mesa abre en el navegador. */
+function urlsParaFirmar(sub: Submission): string[] {
+  const out = new Set<string>();
+  const emission = sub.snapshot?.emission;
+  for (const u of [sub.urlpoliza, emission?.urlpoliza, emission?.url_ingreso_caja, emission?.url_conductor_habitual, emission?.url_club_arys]) {
+    if (typeof u === 'string' && u.includes('/files/')) out.add(u.trim());
+  }
+  const docs = sub.snapshot?.documents;
+  if (docs && typeof docs === 'object') {
+    for (const v of Object.values(docs)) {
+      const u = v?.file?.url;
+      if (typeof u === 'string' && u) out.add(u.trim());
+    }
+  }
+  return [...out];
+}
+
 function strUrl(v: unknown): string | undefined {
   if (typeof v !== 'string') return undefined;
   const t = v.trim();
@@ -232,14 +249,14 @@ function isPolicyPdfUrl(url: string): boolean {
   return true;
 }
 
-function collectPolicyDocLinks(sub: Submission): DocLink[] {
+function collectPolicyDocLinks(sub: Submission, firmadas: Record<string, string> = {}): DocLink[] {
   const items: DocLink[] = [];
   const emission = sub.snapshot?.emission;
 
   const push = (key: string, label: string, url: unknown, kind: DocLink['kind']) => {
     const resolved = strUrl(url);
     if (!resolved || !isPolicyPdfUrl(resolved)) return;
-    items.push({ key, label, url: resolveDocUrl(resolved), kind });
+    items.push({ key, label, url: resolveDocUrl(firmadas[resolved] || resolved), kind });
   };
 
   push('poliza', 'Cuadro de póliza (PDF)', sub.urlpoliza ?? emission?.urlpoliza, 'policy');
@@ -250,7 +267,7 @@ function collectPolicyDocLinks(sub: Submission): DocLink[] {
   return items;
 }
 
-function collectUploadDocLinks(sub: Submission): DocLink[] {
+function collectUploadDocLinks(sub: Submission, firmadas: Record<string, string> = {}): DocLink[] {
   const items: DocLink[] = [];
   const docs = sub.snapshot?.documents;
   if (!docs || typeof docs !== 'object') return items;
@@ -261,7 +278,7 @@ function collectUploadDocLinks(sub: Submission): DocLink[] {
       items.push({
         key: `upload-${docKey}`,
         label: OCR_DOC_LABELS[docKey] ?? `Documento ${docKey}`,
-        url: resolveDocUrl(fileUrl),
+        url: resolveDocUrl(firmadas[fileUrl] || fileUrl),
         kind: 'upload',
       });
     }
@@ -1135,10 +1152,34 @@ export function EmisionRevisionPanel() {
     }
   }
 
+  // URLs firmadas del OCR (servidor de Emisión las pide); si falla, se usan las actuales.
+  const [firmadas, setFirmadas] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setFirmadas({});
+    if (!selected) return;
+    const urls = urlsParaFirmar(selected);
+    if (urls.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`${moduleApiBase()}/revision/firmar-archivos`, {
+          method: 'POST',
+          headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+          body: JSON.stringify({ urls }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && data?.urls && typeof data.urls === 'object') setFirmadas(data.urls);
+      } catch {
+        /* sin firma: se usa la URL actual */
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [selected]);
+
   const quote = selected?.snapshot?.quote;
   const emission = selected?.snapshot?.emission;
-  const policyDocs = selected ? collectPolicyDocLinks(selected) : [];
-  const uploadDocs = selected ? collectUploadDocLinks(selected) : [];
+  const policyDocs = selected ? collectPolicyDocLinks(selected, firmadas) : [];
+  const uploadDocs = selected ? collectUploadDocLinks(selected, firmadas) : [];
   const ocrBlocks = selected ? collectOcrBlocks(selected) : [];
   const beneficiaries = selected ? beneficiaryLines(selected) : [];
   const polNum = selected ? policyNumber(selected) : undefined;

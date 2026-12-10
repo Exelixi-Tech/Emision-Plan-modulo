@@ -5,7 +5,29 @@
 const express = require('express');
 const { fetchPanelToken } = require('../services/nexusRevisionToken');
 
+const { verifyNexusJwtStrict } = require('../middleware/nexusAuth');
+const { firmarUrls } = require('../services/ocrFirmas');
+
 const router = express.Router();
+
+/**
+ * Mesa técnica: URLs firmadas del OCR para los documentos del expediente.
+ * Exige un JWT de Nexus vigente (sin bypass de loopback: el proxy hace que todo llegue como 127.0.0.1).
+ * Body: { urls: string[] } -> { success, urls: { [urlOriginal]: urlFirmada } }. Sin firma -> {} (el front usa la actual).
+ */
+router.post('/firmar-archivos', async (req, res) => {
+  const auth = String(req.headers.authorization || req.headers['x-nexus-token'] || '');
+  const token = auth.replace(/^Bearer /i, '').trim() || String(req.headers['x-revision-token'] || '').trim();
+  if (!token || !verifyNexusJwtStrict(token)) {
+    return res.status(401).json({ success: false, code: 'NEXUS_TOKEN_INVALID' });
+  }
+  const urls = Array.isArray(req.body?.urls)
+    ? req.body.urls.filter((u) => typeof u === 'string').slice(0, 100)
+    : [];
+  if (urls.length === 0) return res.status(400).json({ success: false, code: 'URLS_INVALIDAS' });
+  res.set('Cache-Control', 'no-store');
+  return res.json({ success: true, urls: await firmarUrls(urls) });
+});
 
 router.get('/panel-token', async (req, res) => {
   try {

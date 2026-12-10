@@ -284,3 +284,10 @@ async function nexusAuth(req, res, next) {
 }
 
 module.exports = nexusAuth;
+/** Verifica un JWT de Nexus respetando vencimiento (rutas que no admiten bypass de loopback). */
+module.exports.verifyNexusJwtStrict = function verifyNexusJwtStrict(token) {
+  for (const secret of VERIFY_SECRETS) {
+    try { return jwt.verify(token, secret); } catch { /* siguiente secreto */ }
+  }
+  return null;
+};
