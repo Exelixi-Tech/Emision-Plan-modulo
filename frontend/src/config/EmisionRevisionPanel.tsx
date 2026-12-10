@@ -278,7 +278,7 @@ function collectUploadDocLinks(sub: Submission, firmadas: Record<string, string>
       items.push({
         key: `upload-${docKey}`,
         label: OCR_DOC_LABELS[docKey] ?? `Documento ${docKey}`,
-        url: resolveDocUrl(firmadas[fileUrl] || fileUrl),
+        url: resolveDocUrl(firmadas[fileUrl.trim()] || fileUrl),
         kind: 'upload',
       });
     }

@@ -18,8 +18,13 @@ const router = express.Router();
 router.post('/firmar-archivos', async (req, res) => {
   const auth = String(req.headers.authorization || req.headers['x-nexus-token'] || '');
   const token = auth.replace(/^Bearer /i, '').trim() || String(req.headers['x-revision-token'] || '').trim();
-  if (!token || !verifyNexusJwtStrict(token)) {
+  const payload = token ? verifyNexusJwtStrict(token) : null;
+  if (!payload) {
     return res.status(401).json({ success: false, code: 'NEXUS_TOKEN_INVALID' });
+  }
+  // Solo tokens de mesa/parametrizador: un tenant_access de cliente final no puede pedir firmas.
+  if (payload.scope !== 'revision-panel' && payload.scope !== 'config-panel') {
+    return res.status(403).json({ success: false, code: 'NEXUS_SCOPE_INVALIDO' });
   }
   const urls = Array.isArray(req.body?.urls)
     ? req.body.urls.filter((u) => typeof u === 'string').slice(0, 100)

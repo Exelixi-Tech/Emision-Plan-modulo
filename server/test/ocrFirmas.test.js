@@ -41,6 +41,8 @@ test('firmar-archivos: exige JWT, firma vía OCR y degrada a {} si el OCR falla'
     assert.equal(sinToken.status, 401);
     const bad = await post(port, '/api/revision/firmar-archivos', { urls: ['/files/a/b.pdf'] }, { Authorization: 'Bearer xxx' });
     assert.equal(bad.status, 401);
+    const tenant = jwt.sign({ type: 'tenant_access' }, 'sec-test', { expiresIn: 60 });
+    assert.equal((await post(port, '/api/revision/firmar-archivos', { urls: ['/files/a/b.pdf'] }, { Authorization: `Bearer ${tenant}` })).status, 403);
     const token = jwt.sign({ scope: 'revision-panel' }, 'sec-test', { expiresIn: 60 });
     const h = { Authorization: `Bearer ${token}` };
     assert.equal((await post(port, '/api/revision/firmar-archivos', { urls: [] }, h)).status, 400);
