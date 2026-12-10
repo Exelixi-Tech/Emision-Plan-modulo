@@ -2,7 +2,10 @@ import { useEffect } from 'react';
 import { useWizardStore } from '../store/wizardStore';
 import { applyMetadataFromNexusToken } from '../lib/nexus-token-client';
 import { persistProductFromHints } from '../lib/product';
-import { mergeMarketplaceActorMetadata } from '../lib/sso-metadata';
+import {
+  mergeMarketplaceActorMetadata,
+  mergeMetadataPreservingSelectedProductor,
+} from '../lib/sso-metadata';
 import { readTarjetaMetadataCanal, shouldUseTarjetaPublicApi } from '../lib/rcv-tarjeta-flow';
 
 /** Flujo tarjeta: los datos de la tarjeta (plan, ramo, canal, factura) mandan sobre el token. */
@@ -26,7 +29,9 @@ export function useSessionTokenDelegation() {
   useEffect(() => {
     applyMetadataFromNexusToken(STORAGE_KEY, (metadata) => {
       const current = useWizardStore.getState().metadataCanal || {};
-      const merged = withTarjetaMetadata(mergeMarketplaceActorMetadata({ ...current, ...metadata }));
+      const merged = withTarjetaMetadata(mergeMarketplaceActorMetadata(
+        mergeMetadataPreservingSelectedProductor(current, metadata),
+      ));
       setMetadataCanal(merged);
       const product = merged.product ?? metadata.product;
       if (product) {
@@ -43,11 +48,14 @@ export function useSessionTokenDelegation() {
       const payloadBase64 = token.split('.')[1];
       if (payloadBase64) {
         const payloadStr = atob(payloadBase64.replace(/-/g, '+').replace(/_/g, '/'));
-        const payload = JSON.parse(payloadStr);
-        if (payload.metadata) {
+        const payload = JSON.parse(payloadStr) as { metadata?: unknown };
+        if (payload.metadata && typeof payload.metadata === 'object' && !Array.isArray(payload.metadata)) {
           const current = useWizardStore.getState().metadataCanal || {};
           setMetadataCanal(
-            withTarjetaMetadata(mergeMarketplaceActorMetadata({ ...current, ...payload.metadata })),
+            withTarjetaMetadata(mergeMarketplaceActorMetadata(mergeMetadataPreservingSelectedProductor(
+              current,
+              payload.metadata as Record<string, unknown>,
+            ))),
           );
         }
       }
