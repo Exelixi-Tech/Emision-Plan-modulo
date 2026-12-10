@@ -47,6 +47,27 @@ function isActorValue(val: unknown): boolean {
   return val != null && String(val).trim() !== '';
 }
 
+/** Conserva la selección explícita del wizard al reaplicar metadata SSO. */
+export function mergeMetadataPreservingSelectedProductor(
+  base?: Record<string, unknown> | null,
+  incoming?: Record<string, unknown> | null,
+): Record<string, unknown> {
+  const merged = { ...base, ...incoming };
+  if (
+    (base?.productorSeleccionado !== true && base?.productorSeleccionado !== 'true')
+    || !isActorValue(base.cproductor)
+  ) return merged;
+
+  return {
+    ...merged,
+    cproductor: base.cproductor,
+    centidad: isActorValue(base.centidad) ? base.centidad : 'P',
+    citem: isActorValue(base.citem) ? base.citem : base.cproductor,
+    ...(base.xproductor != null ? { xproductor: base.xproductor } : {}),
+    productorSeleccionado: true,
+  };
+}
+
 function isLikelyGestorCode(code: string, parent: string): boolean {
   if (!code || code.includes('@')) return false;
   if (code.includes('-')) return true;
@@ -255,8 +276,9 @@ export function mergeMarketplaceActorMetadata(
     }
   }
 
-  snapshotMarketplaceActor(out);
-  return out;
+  const merged = mergeMetadataPreservingSelectedProductor(base, out);
+  snapshotMarketplaceActor(merged);
+  return merged;
 }
 
 export function extractActorMetadataFromBridgeData(
