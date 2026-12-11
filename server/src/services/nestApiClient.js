@@ -649,17 +649,19 @@ const FRECUENCIAS_GENERIC_FALLBACK = [
 async function getValrepBrokers(cproducto) {
   const prod = cproducto != null ? String(cproducto).trim() : '';
   const body = prod ? { cproducto: prod } : {};
-  const sysipPrimary = `${process.env.LAMUNDIAL_CARDS_URL || process.env.LAMUNDIAL_EMISSION_URL || 'https://qaapisys2000.lamundialdeseguros.com'}/api/v1/valrep/brokers`;
-  const sysipProd = 'https://apisys2000.lamundialdeseguros.com/api/v1/valrep/brokers';
+  // Sin default hardcodeado: el endpoint de SysIP-backend debe venir del mismo ambiente.
+  const sysipBase = String(
+    process.env.LAMUNDIAL_CARDS_URL || process.env.LAMUNDIAL_EMISSION_URL || process.env.LAMUNDIAL_BASE_URL || '',
+  ).trim().replace(/\/$/, '');
+  const sysipPrimary = sysipBase ? `${sysipBase}/api/v1/valrep/brokers` : '';
   const nestUrl = `${getBaseUrl()}/api/v1/valrep/brokers`;
 
   // Cuando se pide filtro por producto, consultar primero SysIP-backend (soporta { cproducto }).
   const urls = prod
-    ? [...new Set([sysipPrimary, nestUrl, sysipProd])]
-    : [...new Set([nestUrl, sysipPrimary, sysipProd])];
+    ? [...new Set([sysipPrimary, nestUrl].filter(Boolean))]
+    : [...new Set([nestUrl, sysipPrimary].filter(Boolean))];
 
   let raw = [];
-  let fallbackRaw = [];
   let filteredMatched = false;
   let lastError = null;
 
@@ -677,13 +679,11 @@ async function getValrepBrokers(cproducto) {
       if (response.status >= 200 && response.status < 300 && response.data?.status !== false) {
         const list = response.data?.data?.broker ?? response.data?.broker ?? [];
         if (prod) {
+          // Fail-closed: solo se acepta la lista confirmada como filtrada por producto.
           if (response.data?.data?.filtered === true) {
             raw = list;
             filteredMatched = true;
             break;
-          }
-          if (list.length > 0 && !fallbackRaw.length) {
-            fallbackRaw = list;
           }
           continue;
         }
@@ -695,8 +695,12 @@ async function getValrepBrokers(cproducto) {
     }
   }
 
-  if (prod && !filteredMatched && fallbackRaw.length) {
-    raw = fallbackRaw;
+  if (prod && !filteredMatched) {
+    const detail = lastError ? `: ${lastError instanceof Error ? lastError.message : String(lastError)}` : '';
+    const err = new Error(`No se pudo obtener la lista filtrada de productores para el producto ${prod}${detail}`);
+    err.code = 'BROKERS_FILTER_UNAVAILABLE';
+    err.httpStatus = 502;
+    throw err;
   }
 
   if (!filteredMatched && !raw.length && lastError) {
