@@ -141,6 +141,8 @@ export interface Plan {
   sumaAseguradaUnit?: string;
   /** Producto Sis2000 (0, E, E1…) — define reglas de coberturas adicionales */
   cproducto?: string;
+  /** Producto con el que se eligió el cuestionario de salud (incluye 'otro'); no sustituye a cproducto. */
+  cproductoCuestionario?: string;
   /** Opciones "Incluir" del plan (CA, PT, PP…) — paridad SysIP xcober */
   coberturasAdicionales?: PlanCoberturaAdicional[];
   /** Parentescos admitidos por el plan (personas/planes). */

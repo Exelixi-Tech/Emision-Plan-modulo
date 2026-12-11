@@ -26,7 +26,8 @@ function questionnaireForPlan(
   fallbackCramo: number,
 ): { cramo: number; cproducto: string } {
   const label = String(meta?.xproducto ?? '').toLowerCase();
-  let cproducto = String(meta?.cproducto ?? fallbackCproducto ?? '').trim();
+  // Igual que cproductoEfectivo del servidor: un cproducto vacío ('') cuenta como ausente.
+  let cproducto = String(meta?.cproducto ?? '').trim() || String(fallbackCproducto ?? '').trim();
   if (label && !label.includes('funer') && (!cproducto || cproducto === '57')) {
     cproducto = 'otro';
   }
@@ -279,7 +280,7 @@ export default function FuneralPlansApp() {
             ? { ...funeral.beneficiarios[0] }
             : undefined,
         funeral: { ...funeral, ...mapHealthToFuneral(byInsured, questions) },
-        selectedPlan: { ...selectedPlan },
+        selectedPlan: { ...selectedPlan, cproductoCuestionario: effectiveCproducto },
         quote: quote ? { ...quote } : null,
         quoteState,
         healthAnswers: packed,
@@ -292,6 +293,12 @@ export default function FuneralPlansApp() {
       });
 
       setFuneral(mapHealthToFuneral(byInsured, questions));
+      // La emisión recalcula el recargo con este mismo producto (cproductoParaEmision lo toma de
+      // cproductoCuestionario, sin pisar selectedPlan.cproducto): lo cobrado y lo de Sis2000 coinciden.
+      const snapPlan = useWizardStore.getState().selectedPlan;
+      if (snapPlan && snapPlan.cplan === selectedPlan.cplan && snapPlan.cproductoCuestionario !== effectiveCproducto) {
+        useWizardStore.getState().setSelectedPlan({ ...snapPlan, cproductoCuestionario: effectiveCproducto });
+      }
       // Recargo/descuento por respuestas: Pagos cobra la prima ajustada (misma que emite el servidor).
       // Sin aviso de montos: con cuestionario el cliente ve la prima recién al pagar.
       if (premiumAdjust && quoteAjustada) {
