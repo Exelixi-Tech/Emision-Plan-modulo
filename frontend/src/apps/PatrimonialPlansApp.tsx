@@ -6,7 +6,7 @@ import { toast } from '../store/toastStore';
 import { validatePlanReady } from '../lib/planContinue';
 import { isCotizadorFlow } from '../lib/cotizador-flow';
 import { EmissionPlanShell } from './EmissionPlanShell';
-import { getEffectiveSsoMetadata, shouldShowProductorSelector } from '../lib/productor-selector';
+import { getEffectiveSsoMetadata, isEmbarcacionesMeta, shouldShowProductorSelector } from '../lib/productor-selector';
 import { useDeferredPaymentLink } from '../hooks/useDeferredPaymentLink';
 import { useCuestionarioOptIn } from '../hooks/useCuestionarioOptIn';
 import { resolveSsoCproducto } from '../lib/api';
@@ -68,8 +68,7 @@ export default function PatrimonialPlansApp() {
     if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
 
     const meta = getEffectiveSsoMetadata();
-    const embarcaciones = String(meta.cproducto ?? '').trim().toUpperCase() === 'EMB'
-      || String(meta.xform ?? '').toLowerCase().includes('embarcacion');
+    const embarcaciones = isEmbarcacionesMeta(meta);
     const backoffice = shouldShowProductorSelector(meta) || String(meta.origen ?? '').toLowerCase() === 'backoffice';
     const marketplace = String(meta.origen ?? meta.source ?? '').trim().toLowerCase() === 'marketplace';
     if (embarcaciones && backoffice && !marketplace) {

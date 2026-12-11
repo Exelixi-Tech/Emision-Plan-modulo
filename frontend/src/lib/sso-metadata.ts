@@ -58,14 +58,20 @@ export function mergeMetadataPreservingSelectedProductor(
     || !isActorValue(base.cproductor)
   ) return merged;
 
-  return {
+  const result: Record<string, unknown> = {
     ...merged,
     cproductor: base.cproductor,
     centidad: isActorValue(base.centidad) ? base.centidad : 'P',
     citem: isActorValue(base.citem) ? base.citem : base.cproductor,
-    ...(base.xproductor != null ? { xproductor: base.xproductor } : {}),
     productorSeleccionado: true,
   };
+  // El xproductor del token no debe quedar mezclado con el cproductor elegido.
+  if (isActorValue(base.xproductor)) {
+    result.xproductor = base.xproductor;
+  } else {
+    delete result.xproductor;
+  }
+  return result;
 }
 
 function isLikelyGestorCode(code: string, parent: string): boolean {
