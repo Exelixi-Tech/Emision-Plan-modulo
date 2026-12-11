@@ -269,6 +269,10 @@ export default function ProveedorPlansApp() {
       });
 
       const canAdvance = typeof window.__bridgeAdvance === 'function' && sessionId !== 'standalone';
+      const bfRaw = (snap as unknown as { beneficiario_final?: unknown }).beneficiario_final;
+      const bfTomador = bfRaw && typeof bfRaw === 'object' && !Array.isArray(bfRaw)
+        ? { ...(bfRaw as Record<string, unknown>) }
+        : undefined;
       const { submission, scoring, quote: quoteAjustada, premiumAdjust, directPay, checkoutPatch } = await submitFuneralPolicyReview({
         sessionId,
         cplan: selectedPlan.cplan,
@@ -276,6 +280,8 @@ export default function ProveedorPlansApp() {
         cproducto: questionnaire.cproducto,
         tomador: { ...tomador },
         asegurado: { ...asegurado },
+        // BF de tomador J (raíz del wizard): mesa técnica crea el cobro solo con el snapshot.
+        ...(bfTomador ? { beneficiario_final: bfTomador } : {}),
         sameInsured,
         hasBeneficiary: hasBeneficiary || (funeral.beneficiarios?.length ?? 0) > 0,
         beneficiario: hasBeneficiary
