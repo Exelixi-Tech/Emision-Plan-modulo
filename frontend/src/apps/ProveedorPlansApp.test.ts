@@ -430,3 +430,40 @@ test('5. Fallo en carga inicial de preguntas: muestra error explícito, no ocult
     true,
   );
 });
+
+test('BF: la mesa técnica manda beneficiario_final del tomador J si existe', async () => {
+  const { deps, calls } = makeRecorderDeps({
+    submitPolicyReview: async (payload) => {
+      calls.reviewPayloads.push(payload);
+      return {
+        submission: { id: 'sub-bf', scoreTotal: 10 },
+        scoring: { total: 10, verdict: 'emit', verdictMessage: 'ok' },
+        quote: { mprima: 132, mprimaext: 132, ptasa: 1 },
+        directPay: true,
+        checkoutPatch: { funeralSubmissionId: 'sub-bf', directPay: true },
+      };
+    },
+  });
+  await executeProveedorHealthConfirm(
+    makeHealthConfirmInput({ beneficiarioFinal: { cid: 'V-1', nombre: 'X' } }),
+    deps,
+  );
+  assert.deepEqual(calls.reviewPayloads[0].beneficiario_final, { cid: 'V-1', nombre: 'X' });
+});
+
+test('BF: sin beneficiario_final el payload no trae la clave (igual que hoy)', async () => {
+  const { deps, calls } = makeRecorderDeps({
+    submitPolicyReview: async (payload) => {
+      calls.reviewPayloads.push(payload);
+      return {
+        submission: { id: 'sub-nobf', scoreTotal: 10 },
+        scoring: { total: 10, verdict: 'emit', verdictMessage: 'ok' },
+        quote: { mprima: 132, mprimaext: 132, ptasa: 1 },
+        directPay: true,
+        checkoutPatch: { funeralSubmissionId: 'sub-nobf', directPay: true },
+      };
+    },
+  });
+  await executeProveedorHealthConfirm(makeHealthConfirmInput({ beneficiarioFinal: null }), deps);
+  assert.equal('beneficiario_final' in calls.reviewPayloads[0], false);
+});

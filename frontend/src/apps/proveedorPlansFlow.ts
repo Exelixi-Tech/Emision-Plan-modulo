@@ -192,6 +192,8 @@ export interface HealthConfirmInput {
   quoteState: string;
   documents: Record<string, unknown>;
   metadataCanal?: Record<string, unknown> | null;
+  /** BF del tomador J (raíz del wizard); solo viaja si existe. */
+  beneficiarioFinal?: Record<string, unknown> | null;
   priorSubmission?: { id: string; sessionId: string; verdict: string } | null;
   questions: HealthQuestion[];
   byInsured: Record<string, Record<string, unknown>>;
@@ -268,6 +270,7 @@ export async function executeProveedorHealthConfirm(
         cproducto: input.cproducto,
         tomador: { ...input.tomador },
         asegurado: { ...input.asegurado },
+        ...(input.beneficiarioFinal ? { beneficiario_final: { ...input.beneficiarioFinal } } : {}),
         sameInsured: input.sameInsured,
         hasBeneficiary: input.hasBeneficiary || (input.funeral.beneficiarios?.length ?? 0) > 0,
         beneficiario: input.hasBeneficiary

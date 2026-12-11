@@ -294,6 +294,10 @@ export default function ProveedorPlansApp() {
       const sessionId = getSessionId();
       const snap = useWizardStore.getState();
       const canAdvance = typeof window.__bridgeAdvance === 'function' && sessionId !== 'standalone';
+      const bfRaw = (snap as unknown as { beneficiario_final?: unknown }).beneficiario_final;
+      const bfTomadorRaiz = bfRaw && typeof bfRaw === 'object' && !Array.isArray(bfRaw)
+        ? (bfRaw as Record<string, unknown>)
+        : null;
 
       await executeProveedorHealthConfirm(
         {
@@ -313,6 +317,7 @@ export default function ProveedorPlansApp() {
           quoteState: snap.quoteState,
           documents: documents as unknown as Record<string, unknown>,
           metadataCanal: metadataCanal as Record<string, unknown> | null,
+          beneficiarioFinal: bfTomadorRaiz,
           priorSubmission: funeralSubmission
             ? { id: funeralSubmission.id, sessionId: funeralSubmission.sessionId, verdict: funeralSubmission.verdict }
             : null,
