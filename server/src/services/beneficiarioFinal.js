@@ -54,14 +54,14 @@ function normalizeBeneficiarioFinal(raw) {
 }
 
 /**
- * Lee del wizardState el BF del tomador. Supuesto (documentado): el Formulario lo deja en
- * state.tomador.beneficiario_final; también se aceptan state.beneficiario_final y la variante
+ * Lee del wizardState el BF del tomador. El Formulario lo deja en la raíz
+ * (state.beneficiario_final); también se aceptan state.tomador.beneficiario_final y la variante
  * camelCase beneficiarioFinal.
  */
 function resolveBeneficiarioFinalTomador(state = {}) {
   const t = state.tomador || {};
   return normalizeBeneficiarioFinal(
-    t.beneficiario_final ?? t.beneficiarioFinal ?? state.beneficiario_final ?? state.beneficiarioFinal,
+    state.beneficiario_final ?? state.beneficiarioFinal ?? t.beneficiario_final ?? t.beneficiarioFinal,
   );
 }
 

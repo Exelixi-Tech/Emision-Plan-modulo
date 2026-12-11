@@ -802,7 +802,7 @@ function uncertainError(metadata, postEmision, stage, cause) {
 }
 
 /** Inyección del lookup de pólizas (undefined = lookup por defecto contra nest-api poliza-por-vehiculo). */
-const testHooks = { lookup: undefined };
+const testHooks = { lookup: undefined, mapClientError };
 
 /**
  * Registra pendiente post-emisión solo si el pago ya estaba verificado
