@@ -738,4 +738,7 @@ function mapClientError(err, stage, extra = {}) {
   });
 }
 
-module.exports = { quote, quoteAndEmit, PolicyError, getMode };
+/** Gancho de pruebas (solo expone mapClientError). */
+const testHooks = { mapClientError };
+
+module.exports = { quote, quoteAndEmit, PolicyError, getMode, testHooks };

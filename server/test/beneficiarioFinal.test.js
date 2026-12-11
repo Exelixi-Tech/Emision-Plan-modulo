@@ -27,7 +27,8 @@ test('normalize: acepta claves del wizard, deja solo dígitos y descarta bloque 
 
 test('RCV: beneficiario_final y beneficiario_final_titular llegan al body de nest-api', () => {
   const state = {
-    tomador: { ...tomadorJ, beneficiario_final: BF },
+    tomador: tomadorJ,
+    beneficiario_final: BF,
     asegurado: { tipoDoc: 'J', identificacion: '299000111', nombre: 'TITULAR J, C.A.', direccion: 'X', fechaConstitucion: '2001-01-01' },
     sameInsured: false,
     beneficiario_final_titular: { ...BF, rif: '87654321' },
@@ -54,19 +55,20 @@ test('RCV sin bloque: no se agregan claves (flag off = comportamiento actual)', 
 test('personas: beneficiario_final del tomador J viaja en /personas/emision', () => {
   const titular = { tipoDoc: 'V', identificacion: '12345678', nombre: 'ANA', apellido: 'PEREZ', sexo: 'F', estadoCivil: 'S', fechaNac: '1990-05-10', parentesco: 1 };
   const st = {
-    tomador: { ...tomadorJ, beneficiario_final: BF },
+    tomador: tomadorJ,
+    beneficiario_final: BF,
     sameInsured: false,
     selectedPlan: { cplan: 'TEMP1A', cramo: 1 },
     funeral: { asegurados: [titular], beneficiarios: [] },
   };
   const { payload } = personasMapper.buildEmissionPersonRequest(st, { mprimaext: 50, ptasa: 40 });
   assert.deepEqual(payload.beneficiario_final, BF);
-  const sin = personasMapper.buildEmissionPersonRequest({ ...st, tomador: tomadorJ }, { mprimaext: 50, ptasa: 40 });
+  const sin = personasMapper.buildEmissionPersonRequest({ ...st, beneficiario_final: undefined }, { mprimaext: 50, ptasa: 40 });
   assert.equal('beneficiario_final' in sin.payload, false);
 });
 
 test('patrimoniales: beneficiario_final en la raíz del payload generalRisks', () => {
-  const st = { tomador: { ...tomadorJ, beneficiario_final: BF }, sameInsured: true, selectedPlan: { cplan: 'X', cramo: 20 }, patrimoniales: {} };
+  const st = { tomador: tomadorJ, beneficiario_final: BF, sameInsured: true, selectedPlan: { cplan: 'X', cramo: 20 }, patrimoniales: {} };
   const { payload } = mapWizardToGeneralRisksEmitDto(st, { mprimaext: 10, ptasa: 1 }, { plan: 'X', cramo: 20 });
   assert.deepEqual(payload.beneficiario_final, BF);
 });
@@ -74,6 +76,23 @@ test('patrimoniales: beneficiario_final en la raíz del payload generalRisks', (
 test('errores: código BENEFICIARIO_FINAL_* se conserva (cliente RCV, personas, patrimonial)', () => {
   assert.equal(bf.isBeneficiarioFinalCode('BENEFICIARIO_FINAL_REQUERIDO'), true);
   assert.equal(bf.isBeneficiarioFinalCode('OTRO'), false);
-  const { PolicyError } = require('../src/services/policyService');
-  assert.equal(typeof PolicyError, 'function');
+});
+
+test('mapClientError: BENEFICIARIO_FINAL_* sale como 400 con el mensaje de nest-api', () => {
+  const { testHooks, PolicyError } = require('../src/services/policyService');
+  for (const code of ['BENEFICIARIO_FINAL_REQUERIDO', 'BENEFICIARIO_FINAL_INVALIDO']) {
+    const err = Object.assign(new Error('Beneficiario final obligatorio para entes jurídicos'), { code, httpStatus: 400 });
+    const mapped = testHooks.mapClientError(err, 'emit');
+    assert.ok(mapped instanceof PolicyError);
+    assert.equal(mapped.code, code);
+    assert.equal(mapped.httpStatus ?? mapped.status, 400);
+    assert.match(mapped.message, /Beneficiario final obligatorio/);
+  }
+});
+
+test('el BF de la raíz del wizard (así lo deja el Formulario) tiene prioridad sobre el del tomador', () => {
+  const otro = { ...BF, rif: '11111111' };
+  const r = bf.resolveBeneficiarioFinalTomador({ beneficiario_final: BF, tomador: { beneficiario_final: otro } });
+  assert.equal(r.rif, '12345678');
+  assert.equal(bf.resolveBeneficiarioFinalTomador({ tomador: { beneficiario_final: otro } }).rif, '11111111');
 });
