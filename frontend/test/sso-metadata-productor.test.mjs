@@ -112,6 +112,17 @@ test('completa centidad y citem de la selección sin tomarlos del JWT', () => {
   }
 });
 
+test('sin xproductor en la selección elimina el xproductor del token', () => {
+  for (const extra of [{}, { xproductor: undefined }, { xproductor: null }, { xproductor: '' }, { xproductor: '  ' }]) {
+    const result = merge({ productorSeleccionado: true, cproductor: '207', ...extra }, token);
+    assert.equal('xproductor' in result, false);
+    assert.equal(result.cproductor, '207');
+    assert.equal(result.centidad, 'P');
+    assert.equal(result.citem, '207');
+    assert.equal(result.productorSeleccionado, true);
+  }
+});
+
 test('mergeMarketplaceActorMetadata protege la selección frente a tokens y snapshot previo', () => {
   sessionStorage.setItem('exelixi_marketplace_actor', JSON.stringify({ ...token, cgestor: '348-342' }));
   const result = mergeMarketplaceActorMetadata({ ...selected, centidad: undefined, citem: undefined }, [jwt(token)]);

@@ -9,6 +9,7 @@
  */
 const express = require('express');
 const patrimonialClient = require('../services/patrimonialClient');
+const nestApiClient = require('../services/nestApiClient');
 const { mapWizardToGeneralRisksEmitDto } = require('../services/patrimonialMapper');
 const { recargoPctDelEstado } = require('../lib/scoringFlujos');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
@@ -154,7 +155,7 @@ function parseOptionalPositiveRate(value) {
   }
   if (typeof value === 'string') {
     const trimmed = value.trim();
-    if (!trimmed) return undefined;
+    if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return undefined;
     const n = Number(trimmed);
     return Number.isFinite(n) && n > 0 ? n : undefined;
   }
@@ -185,6 +186,21 @@ function hasInconsistentLegacyQuoteRate(quote) {
   return false;
 }
 
+/** Tolerancia relativa entre la tasa enviada por el cliente y la tasa BCV vigente del servidor. */
+const CLIENT_RATE_TOLERANCE = 0.005;
+
+function isEmbarcacionesSource(source) {
+  if (!source || typeof source !== 'object') return false;
+  return String(source.cproducto ?? '').trim().toUpperCase() === 'EMB'
+    || String(source.xform ?? '').toLowerCase().includes('embarcacion');
+}
+
+/** Detecta el flujo de Embarcaciones (cproducto EMB o xform de embarcación). */
+function isEmbarcacionesFlow(state, req) {
+  return [state?.metadataCanal, req?.nexusMetadata, state?.selectedPlan, state]
+    .some(isEmbarcacionesSource);
+}
+
 // ── POST /cotizacion /quote-generalRisks ──────────────────────────────────────
 async function handleQuote(req, res) {
   const body = req.body || {};
@@ -210,16 +226,7 @@ async function handleQuote(req, res) {
     'A',
   ).trim();
 
-  const legacyQuoteInconsistent = hasInconsistentLegacyQuoteRate(body.state?.quote);
-  const inheritedStateRate = legacyQuoteInconsistent
-    ? undefined
-    : (parseOptionalPositiveRate(body.state?.quote?.ptasa) ?? parseOptionalPositiveRate(body.state?.ptasamon));
-
-  const ptasamon =
-    parseOptionalPositiveRate(body.ptasamon) ??
-    parseOptionalPositiveRate(body.ptasa) ??
-    inheritedStateRate;
-
+  // La tasa nunca se toma del cliente: quoteGeneralRisks resuelve la tasa BCV vigente en servidor.
   const cuotas = body.cuotas != null
     ? Number(body.cuotas)
     : (body.ncuota != null ? Number(body.ncuota) : (body.state?.cuotas != null ? Number(body.state.cuotas) : 1));
@@ -249,7 +256,6 @@ async function handleQuote(req, res) {
     const quote = await patrimonialClient.quoteGeneralRisks({
       cramo,
       cplan,
-      ptasamon,
       cuotas,
       ifrecuencia,
       pdescuento,
@@ -365,10 +371,72 @@ async function handleEmit(req, res) {
       stage: 'emit',
     });
   }
-  const ptasamon =
-    parseOptionalPositiveRate(state.quote?.ptasa) ??
-    parseOptionalPositiveRate(state.ptasamon);
   const cuotas = state.cuotas != null ? Number(state.cuotas) : 1;
+
+  // Tasa BCV autoritativa del servidor (la del cliente solo se usa para detectar cotizaciones viejas).
+  let liveBcvRate = 0;
+  try {
+    liveBcvRate = await patrimonialClient.fetchCurrentBcvUsdRate();
+  } catch (rateErr) {
+    console.warn('[patrimonial/emision] error consultando tasa BCV:', rateErr?.message);
+    liveBcvRate = 0;
+  }
+  if (!(liveBcvRate > 0)) {
+    return res.status(503).json({
+      success: false,
+      status: false,
+      code: 'BCV_RATE_UNAVAILABLE',
+      message: 'No se pudo obtener la tasa BCV vigente para emitir. Intente nuevamente.',
+      stage: 'emit',
+    });
+  }
+  const clientRateValues = [state.quote?.ptasa, state.ptasamon]
+    .filter((v) => v != null && !(typeof v === 'string' && v.trim() === ''));
+  // Tasa con la que se emite: siempre una tasa oficial del servidor, nunca el valor crudo del cliente.
+  // La emisión ocurre después del pago: si la cotización se hizo con la tasa oficial de un día
+  // previo reciente (p. ej. se cruzó de día), se emite con esa tasa oficial en lugar de bloquear.
+  let emitRate = liveBcvRate;
+  let staleClientRate = false;
+  const resolvedRates = [];
+  for (const raw of clientRateValues) {
+    const clientRate = parseOptionalPositiveRate(raw);
+    if (clientRate == null) {
+      staleClientRate = true;
+      break;
+    }
+    if (Math.abs(clientRate - liveBcvRate) / liveBcvRate <= CLIENT_RATE_TOLERANCE) {
+      resolvedRates.push(liveBcvRate);
+      continue;
+    }
+    let officialRate = 0;
+    try {
+      officialRate = await patrimonialClient.findRecentBcvUsdRateMatching(clientRate, {
+        tolerance: CLIENT_RATE_TOLERANCE,
+      });
+    } catch (rateErr) {
+      console.warn('[patrimonial/emision] error consultando tasas BCV previas:', rateErr?.message);
+      officialRate = 0;
+    }
+    if (!(officialRate > 0)) {
+      staleClientRate = true;
+      break;
+    }
+    resolvedRates.push(officialRate);
+  }
+  if (!staleClientRate && resolvedRates.length > 0) {
+    // Todas las tasas informadas deben resolver a la misma tasa oficial.
+    if (resolvedRates.some((r) => r !== resolvedRates[0])) staleClientRate = true;
+    else emitRate = resolvedRates[0];
+  }
+  if (staleClientRate) {
+    return res.status(409).json({
+      success: false,
+      status: false,
+      code: 'STALE_QUOTE_RATE',
+      message: 'La tasa de la cotización no coincide con la tasa BCV vigente. Vuelve al paso de plan para recotizar antes de emitir.',
+      stage: 'emit',
+    });
+  }
 
   const metaCanal = state.metadataCanal || {};
   const seleccionAplicada = puedeElegirProductor(req.nexusMetadata || {})
@@ -379,12 +447,45 @@ async function handleEmit(req, res) {
   const citem = entity?.citem || metaCanal.citem || (cproductor ? String(cproductor) : undefined);
   const canalCotizacion = seleccionAplicada ? { cproductor, centidad, citem } : {};
 
+  // Revalidación en servidor: si un técnico eligió productor, debe estar habilitado para EMB.
+  // Sin selección aplicada se emite con el productor del JWT y no se consulta la lista.
+  if (seleccionAplicada && isEmbarcacionesFlow(state, req)) {
+    const productorEfectivo = Number(cproductor);
+    if (Number.isFinite(productorEfectivo) && productorEfectivo > 0) {
+      let allowedBrokers;
+      try {
+        allowedBrokers = await nestApiClient.getValrepBrokers('EMB');
+      } catch (brokersErr) {
+        const msg = brokersErr instanceof Error ? brokersErr.message : String(brokersErr);
+        console.error('[patrimonial/emision] no se pudo validar productor EMB:', msg);
+        return res.status(brokersErr.httpStatus || 502).json({
+          success: false,
+          status: false,
+          code: brokersErr.code || 'BROKERS_FILTER_UNAVAILABLE',
+          message: msg,
+          stage: 'emit',
+        });
+      }
+      const habilitado = Array.isArray(allowedBrokers)
+        && allowedBrokers.some((b) => Number(b.code) === productorEfectivo);
+      if (!habilitado) {
+        return res.status(403).json({
+          success: false,
+          status: false,
+          code: 'PRODUCTOR_NOT_ALLOWED_FOR_PRODUCT',
+          message: 'El productor seleccionado no está habilitado para emitir este producto.',
+          stage: 'emit',
+        });
+      }
+    }
+  }
+
   try {
-    // 1. Cotiza para autorizar prima y tasa
+    // 1. Cotiza para autorizar prima y tasa (con una tasa BCV oficial del servidor)
     const cotizacion = await patrimonialClient.quoteGeneralRisks({
       cramo,
       cplan,
-      ptasamon,
+      ptasamon: emitRate,
       cuotas,
       ifrecuencia,
       pdescuento: 0,
