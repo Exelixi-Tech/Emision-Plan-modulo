@@ -102,7 +102,9 @@ function buildError(httpStatus, data, endpoint) {
   const message = extractErrorMessage(data);
   let code = 'PATRIMONIAL_ERROR';
   const lower = message.toLowerCase();
-  if (httpStatus === 401 || httpStatus === 403) code = 'PATRIMONIAL_UNAUTHORIZED';
+  const bfCode = data?.code ?? data?.result?.code;
+  if (require('./beneficiarioFinal').isBeneficiarioFinalCode(bfCode)) code = String(bfCode);
+  else if (httpStatus === 401 || httpStatus === 403) code = 'PATRIMONIAL_UNAUTHORIZED';
   else if (lower.includes('poliza vigente') || lower.includes('póliza vigente')) code = 'PATRIMONIAL_DUPLICATE';
   else if (httpStatus >= 500) code = 'PATRIMONIAL_SERVER_ERROR';
 

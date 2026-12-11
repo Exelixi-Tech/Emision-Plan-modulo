@@ -836,6 +836,8 @@ function mapClientError(err, stage, extra = {}) {
       break;
     case 'LAMUNDIAL_MISSING_FIELDS':
     case 'INVALID_PAYLOAD':
+    case 'BENEFICIARIO_FINAL_REQUERIDO':
+    case 'BENEFICIARIO_FINAL_INVALIDO':
       httpStatus = 400;
       break;
     case 'LAMUNDIAL_UNAUTHORIZED':
