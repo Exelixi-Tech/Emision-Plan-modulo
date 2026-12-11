@@ -4,6 +4,8 @@
  * el endpoint /api/v1/emissions/generalRisks de nest-api / SysIP.
  */
 
+const { resolveBeneficiarioFinalTomador } = require('./beneficiarioFinal');
+
 function onlyDigits(v) {
   if (v == null) return '';
   return String(v).replace(/\D+/g, '');
@@ -130,6 +132,7 @@ function mapWizardToGeneralRisksEmitDto(state, cotizacion = {}, overrides = {}) 
     ? state.asegurado
     : tomador;
   const patrimoniales = state.patrimoniales || state.bien || state.bien_asegurado || {};
+  const bfTomador = resolveBeneficiarioFinalTomador(state);
   const metadataCanal = state.metadataCanal || {};
 
   const cramo = Number(
@@ -240,6 +243,7 @@ function mapWizardToGeneralRisksEmitDto(state, cotizacion = {}, overrides = {}) 
     ccanalalt,
     cscanalalt,
     xfuente,
+    ...(bfTomador ? { beneficiario_final: bfTomador } : {}),
   };
 
   return {

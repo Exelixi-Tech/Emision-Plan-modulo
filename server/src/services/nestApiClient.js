@@ -299,7 +299,11 @@ async function createEmissionAutoViaNestApi(payload) {
   const err = new Error(
     body.message || result.message || result.error || `HTTP ${response.status} emitiendo en nest-api`,
   );
-  err.code = mapEmissionNestApiError(err.message);
+  // BENEFICIARIO_FINAL_*: el código y el mensaje de nest-api llegan tal cual al usuario.
+  const bfCode = body.code ?? result.code ?? body.error?.code;
+  err.code = require('./beneficiarioFinal').isBeneficiarioFinalCode(bfCode)
+    ? String(bfCode)
+    : mapEmissionNestApiError(err.message);
   err.httpStatus = response.status;
   err.raw = body;
   throw err;

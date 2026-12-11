@@ -1,4 +1,5 @@
 const { resolvePersonasCramo } = require('../lib/funerarioPlan');
+const { resolveBeneficiarioFinalTomador } = require('./beneficiarioFinal');
 const {
   MSG_PASAPORTE_ALFANUMERICO,
   esTipoJuridico,
@@ -382,6 +383,7 @@ function buildEmissionPersonRequest(state, cotizacion, overrides = {}) {
     }
     : profTitularPropio;
 
+  const bfTomador = resolveBeneficiarioFinalTomador(state);
   const payload = {
     cramo,
     plan,
@@ -414,6 +416,9 @@ function buildEmissionPersonRequest(state, cotizacion, overrides = {}) {
     cprofesion_tomador: profTomador.cprofesion,
     cocupacion_tomador: profTomador.cocupacion,
     cactividad_tomador: profTomador.cactividad,
+
+    // Beneficiario final (J): bloque anidado; lo valida nest-api (NEST_BF_JURIDICO).
+    ...(bfTomador ? { beneficiario_final: bfTomador } : {}),
 
     // ── Titular (1er asegurado; si es nulo se pasa nulo para que BD lo asigne) ─
     tipo_cedula_titular: titular.tipoDoc ? normalizeTipoCedula(titular.tipoDoc, titular.identificacion) : null,
