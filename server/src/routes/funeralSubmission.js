@@ -17,6 +17,7 @@ const personasClient = require('../services/personasClient');
 const personasMapper = require('../services/personasMapper');
 const { resolveCanalKey } = require('../lib/canalKey');
 const { buildFuneralCheckoutPatch } = require('../lib/funeralCheckoutPatch');
+const { resolveBeneficiarioFinalTomador } = require('../services/beneficiarioFinal');
 
 const router = express.Router();
 
@@ -231,9 +232,13 @@ router.post('/submissions', async (req, res) => {
       answers,
     });
 
+    // BF de tomador J: sin él en el snapshot, mesa técnica crea el cobro sin BF y nest-api responde 400.
+    const bfTomador = resolveBeneficiarioFinalTomador(body);
+
     const snapshot = {
       tomador: body.tomador ?? null,
       asegurado: body.asegurado ?? null,
+      ...(bfTomador ? { beneficiario_final: bfTomador } : {}),
       sameInsured: body.sameInsured,
       hasBeneficiary: body.hasBeneficiary,
       beneficiario: body.beneficiario ?? null,

@@ -1066,6 +1066,8 @@ export interface SubmitFuneralReviewPayload {
   sameInsured?: boolean;
   hasBeneficiary?: boolean;
   beneficiario?: Record<string, unknown>;
+  /** BF de tomador J (raíz del wizard); Emisión lo reenvía intacto a mesa técnica / cobro. */
+  beneficiario_final?: Record<string, unknown>;
   funeral?: Record<string, unknown>;
   selectedPlan: Record<string, unknown>;
   quote?: Record<string, unknown> | null;
