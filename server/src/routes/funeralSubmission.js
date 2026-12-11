@@ -143,12 +143,15 @@ router.post('/submissions', async (req, res) => {
       { plan: cplan },
     );
 
+    const cproductoCuestionario = combinadoCheck.validated
+      ? combinadoCheck.cproducto
+      : (body.cproducto ?? cproductoEfectivo(metadata));
     const { questions, scoringRules } = await resolveQuestionsForPlan(cplan, {
       empresaId,
       metadata,
       cramo,
       selectedPlan,
-      cproducto: combinadoCheck.validated ? combinadoCheck.cproducto : (body.cproducto ?? cproductoEfectivo(metadata)),
+      cproducto: cproductoCuestionario,
     });
     const rules = parseScoringRules(scoringRules);
 
@@ -262,7 +265,10 @@ router.post('/submissions', async (req, res) => {
       hasBeneficiary: body.hasBeneficiary,
       beneficiario: body.beneficiario ?? null,
       funeral: body.funeral ?? null,
-      selectedPlan: Object.keys(selectedPlan).length ? selectedPlan : (body.selectedPlan ?? null),
+      // cproductoCuestionario: producto con el que se puntuó; la emisión lo reusa (no se pisa cproducto).
+      selectedPlan: Object.keys(selectedPlan).length
+        ? { ...selectedPlan, cproductoCuestionario: String(cproductoCuestionario ?? '') }
+        : (body.selectedPlan ?? null),
       quote: quoteFinal,
       quoteState: body.quoteState ?? null,
       /** Detalle interno: prima base, recargo/descuento por asegurado y preguntas. */
