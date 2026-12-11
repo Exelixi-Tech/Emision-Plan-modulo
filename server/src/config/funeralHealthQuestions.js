@@ -197,7 +197,8 @@ function resolveHealthCramo(opts, meta) {
  */
 function cproductoEfectivo(meta, fallback) {
   const label = String(meta?.xproducto ?? '').toLowerCase();
-  const cproducto = String(meta?.cproducto ?? fallback ?? '').trim();
+  // Un cproducto vacío ('') cuenta como ausente: se usa el respaldo (el del plan o el que usó el cliente).
+  const cproducto = String(meta?.cproducto ?? '').trim() || String(fallback ?? '').trim();
   if (label && !label.includes('funer') && (!cproducto || cproducto === '57')) return 'otro';
   return cproducto;
 }

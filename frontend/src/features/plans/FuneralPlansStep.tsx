@@ -377,7 +377,12 @@ export function FuneralPlansStep({ hidePrice = false }: { hidePrice?: boolean } 
                 || (planBaseKey(p) === planBaseKey(current) && (current.ndias == null || p.ndias === current.ndias)),
             ) ?? null
           : null;
-        setSelectedPlan(keep ?? (tarjetaPlan && mapped.length === 1 ? mapped[0] : null));
+        // Conserva el producto del cuestionario si es el mismo plan (lo fija la solicitud de salud).
+        setSelectedPlan(
+          keep && current?.cproductoCuestionario && keep.cplan === current.cplan
+            ? { ...keep, cproductoCuestionario: current.cproductoCuestionario }
+            : (keep ?? (tarjetaPlan && mapped.length === 1 ? mapped[0] : null)),
+        );
       })
       .catch(() => {
         if (cancelled) return;

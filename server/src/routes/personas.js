@@ -35,7 +35,8 @@ const { fetchCatalogoProductos } = require('../services/productosCatalogoClient'
  * el producto del flujo: se deja vacío (resuelve por ramo del plan, como antes) en vez de forzar 'otro'.
  */
 function cproductoParaEmision(meta, state) {
-  const respaldo = String(state?.selectedPlan?.cproducto ?? '').trim();
+  const respaldo = String(state?.selectedPlan?.cproductoCuestionario ?? '').trim()
+    || String(state?.selectedPlan?.cproducto ?? '').trim();
   if (!String(meta?.cproducto ?? '').trim() && !respaldo) return '';
   return cproductoEfectivo(meta, respaldo);
 }
@@ -783,4 +784,4 @@ router.post('/emision', async (req, res) => {
 });
 
 module.exports = router;
-module.exports._internal = { notificarProveedorNoRegistrado };
+module.exports._internal = { notificarProveedorNoRegistrado, cproductoParaEmision };

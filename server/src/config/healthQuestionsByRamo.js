@@ -269,6 +269,11 @@ function catalogForConsultedRamo(cramo) {
   if (n === 5) return { kind: 'ap', questions: AP };
   if (n === 1) return { kind: 'vida', questions: VIDA };
   if (n === 9 || n === 45) return { kind: 'funerario', questions: FUNERARIO };
+  // Salud y Combinado Familiar: sin cuestionario de fábrica; el del panel (healthQuestionsByRamo["7"|"51"]).
+  // Sin esto, un plan del ramo 7 sin cproducto quedaba sin cuestionario al emitir: Pagos cobraba la
+  // prima con recargo (la solicitud sí puntuó por producto) y Sis2000 recibía la prima sin %.
+  if (n === 7) return { kind: 'salud', questions: [] };
+  if (n === 51) return { kind: 'combinado', questions: [] };
   return null;
 }
 
