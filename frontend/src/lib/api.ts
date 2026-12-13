@@ -963,9 +963,11 @@ export function getValrepList(domain: string): Promise<CatalogItem[]> {
 /**
  * Frecuencias dinámicas por plan y ramo.
  */
-/** Lista de productores / brokers para emisión backoffice */
-export function getBrokers(): Promise<CatalogItem[]> {
-  return _fetchValrep('/valrep/brokers');
+/** Lista de productores / brokers para emisión backoffice (opcionalmente filtrada por cproducto). */
+export function getBrokers(cproducto?: string): Promise<CatalogItem[]> {
+  const prod = cproducto?.trim();
+  const path = prod ? `/valrep/brokers?cproducto=${encodeURIComponent(prod)}` : '/valrep/brokers';
+  return _fetchValrep(path);
 }
 
 export async function getFrecuenciasByPlan(cplan: string, cramo: number = 9): Promise<CatalogItem[]> {

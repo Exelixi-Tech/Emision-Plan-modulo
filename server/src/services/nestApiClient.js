@@ -641,24 +641,35 @@ const FRECUENCIAS_GENERIC_FALLBACK = [
  * @returns {Promise<Array<{ code: string, label: string, ndias?: number|null }>>}
  */
 /**
- * Productores / Brokers desde Sis2000 (POST /api/v1/valrep/brokers)
+ * Productores / Brokers desde Sis2000 (POST /api/v1/valrep/brokers).
+ * Si se indica `cproducto`, solicita la lista filtrada por producto habilitado.
+ * @param {string} [cproducto]
  * @returns {Promise<Array<{ code: number, label: string }>>}
  */
-async function getValrepBrokers() {
-  const urls = [
-    `${getBaseUrl()}/api/v1/valrep/brokers`,
-    `${process.env.LAMUNDIAL_CARDS_URL || process.env.LAMUNDIAL_EMISSION_URL || 'https://qaapisys2000.lamundialdeseguros.com'}/api/v1/valrep/brokers`,
-    'https://apisys2000.lamundialdeseguros.com/api/v1/valrep/brokers',
-  ];
+async function getValrepBrokers(cproducto) {
+  const prod = cproducto != null ? String(cproducto).trim() : '';
+  const body = prod ? { cproducto: prod } : {};
+  // Sin default hardcodeado: el endpoint de SysIP-backend debe venir del mismo ambiente.
+  const sysipBase = String(
+    process.env.LAMUNDIAL_CARDS_URL || process.env.LAMUNDIAL_EMISSION_URL || process.env.LAMUNDIAL_BASE_URL || '',
+  ).trim().replace(/\/$/, '');
+  const sysipPrimary = sysipBase ? `${sysipBase}/api/v1/valrep/brokers` : '';
+  const nestUrl = `${getBaseUrl()}/api/v1/valrep/brokers`;
+
+  // Cuando se pide filtro por producto, consultar primero SysIP-backend (soporta { cproducto }).
+  const urls = prod
+    ? [...new Set([sysipPrimary, nestUrl].filter(Boolean))]
+    : [...new Set([nestUrl, sysipPrimary].filter(Boolean))];
 
   let raw = [];
+  let filteredMatched = false;
   let lastError = null;
 
   for (const url of urls) {
     try {
       const response = await axios.post(
         url,
-        {},
+        body,
         {
           headers: { 'Content-Type': 'application/json' },
           timeout: 10_000,
@@ -666,7 +677,17 @@ async function getValrepBrokers() {
         },
       );
       if (response.status >= 200 && response.status < 300 && response.data?.status !== false) {
-        raw = response.data?.data?.broker ?? response.data?.broker ?? [];
+        const list = response.data?.data?.broker ?? response.data?.broker ?? [];
+        if (prod) {
+          // Fail-closed: solo se acepta la lista confirmada como filtrada por producto.
+          if (response.data?.data?.filtered === true) {
+            raw = list;
+            filteredMatched = true;
+            break;
+          }
+          continue;
+        }
+        raw = list;
         if (raw.length > 0) break;
       }
     } catch (err) {
@@ -674,7 +695,15 @@ async function getValrepBrokers() {
     }
   }
 
-  if (!raw.length && lastError) {
+  if (prod && !filteredMatched) {
+    const detail = lastError ? `: ${lastError instanceof Error ? lastError.message : String(lastError)}` : '';
+    const err = new Error(`No se pudo obtener la lista filtrada de productores para el producto ${prod}${detail}`);
+    err.code = 'BROKERS_FILTER_UNAVAILABLE';
+    err.httpStatus = 502;
+    throw err;
+  }
+
+  if (!filteredMatched && !raw.length && lastError) {
     throw lastError;
   }
 

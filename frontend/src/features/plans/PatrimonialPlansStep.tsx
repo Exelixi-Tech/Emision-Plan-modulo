@@ -18,6 +18,7 @@ import {
   getEffectiveSsoMetadata,
   shouldShowProductorSelector,
   isProductorRole,
+  isEmbarcacionesMeta,
 } from '../../lib/productor-selector';
 import { getProductConfig } from '../../lib/product';
 import { AnimatedCounter } from '../../components/ui/AnimatedCounter';
@@ -79,22 +80,26 @@ export function PatrimonialPlansStep() {
   };
   const [selectedProductorId, setSelectedProductorId] = useState<string>(initialProductorId);
 
+  const esEmbarcacion = isEmbarcacionesMeta(effectiveMeta);
+  const brokersCproducto = esEmbarcacion ? 'EMB' : undefined;
+
   useEffect(() => {
     if (!showProductorSelector) return;
     let cancelled = false;
     setBrokersLoading(true);
-    getBrokers()
+    getBrokers(brokersCproducto)
       .then((items) => {
         if (!cancelled) setBrokers(items);
       })
       .catch((err) => {
         console.error('Error cargando productores:', err);
+        if (!cancelled) toast.error('No se pudieron cargar los productores', 'Intenta recargar antes de continuar.');
       })
       .finally(() => {
         if (!cancelled) setBrokersLoading(false);
       });
     return () => { cancelled = true; };
-  }, [showProductorSelector]);
+  }, [showProductorSelector, brokersCproducto]);
 
   const handleSelectProductor = (val: string, lbl: string) => {
     setSelectedProductorId(val);
