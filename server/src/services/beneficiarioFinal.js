@@ -39,6 +39,7 @@ function normalizeBeneficiarioFinal(raw) {
   const fnac = str(raw.fnac ?? raw.fechaNac);
   const sexo = str(raw.sexo)?.toUpperCase();
   const estadoCivil = str(raw.estado_civil ?? raw.estadoCivil)?.toUpperCase();
+  const reemplazar = raw.reemplazar === true || raw.reemplazar === 'true'; // el Formulario lo manda solo si el J ya tenía BF y cambió
   if (!tipo && !rif && !nombre && !apellido) return undefined; // bloque vacío: no se envía
   return {
     ...(tipo ? { tipo_cedula: tipo } : {}),
@@ -50,6 +51,7 @@ function normalizeBeneficiarioFinal(raw) {
     ...(fnac ? { fnac } : {}),
     ...(sexo ? { sexo } : {}),
     ...(estadoCivil ? { estado_civil: estadoCivil } : {}),
+    ...(reemplazar ? { reemplazar: true } : {}),
   };
 }
 
