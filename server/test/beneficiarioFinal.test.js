@@ -96,3 +96,11 @@ test('el BF de la raíz del wizard (así lo deja el Formulario) tiene prioridad 
   assert.equal(r.rif, '12345678');
   assert.equal(bf.resolveBeneficiarioFinalTomador({ tomador: { beneficiario_final: otro } }).rif, '11111111');
 });
+
+test('normalize: conserva reemplazar:true y lo omite si es false/ausente', () => {
+  assert.equal(bf.normalizeBeneficiarioFinal({ ...BF, reemplazar: true }).reemplazar, true);
+  assert.equal('reemplazar' in bf.normalizeBeneficiarioFinal({ ...BF, reemplazar: false }), false);
+  assert.equal('reemplazar' in bf.normalizeBeneficiarioFinal(BF), false);
+  const m = bf.resolveBeneficiarioFinalTitular({ beneficiario_final_titular: { ...BF, reemplazar: true } });
+  assert.equal(m.reemplazar, true);
+});
