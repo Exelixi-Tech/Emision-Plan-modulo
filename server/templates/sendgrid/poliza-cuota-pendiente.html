@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="es">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{subject}}</title>
+</head>
+
+<body
+    style="margin:0; padding:0; background-color:#f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#1e293b;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+        style="background-color:#f1f5f9; padding:28px 14px;">
+        <tr>
+            <td align="center">
+                <table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0"
+                    style="max-width:600px; width:100%; background-color:#ffffff; border-radius:12px; overflow:hidden; border:1px solid #e2e8f0;">
+                    <!-- Encabezado corporativo -->
+                    <tr>
+                        <td style="background-color:#00224f; padding:26px 32px; text-align:center;">
+                            <h1 style="margin:0; color:#ffffff; font-size:21px; font-weight:700; letter-spacing:0.3px;">
+                                LA MUNDIAL DE SEGUROS, C.A.
+                            </h1>
+                            <p style="margin:6px 0 0 0; color:#cbd5e1; font-size:13px;">
+                                {{subtitulo}}
+                            </p>
+                        </td>
+                    </tr>
+
+                    <!-- Cuerpo -->
+                    <tr>
+                        <td style="padding:30px 32px 20px 32px;">
+                            <p style="margin:0 0 14px 0; font-size:15px; line-height:1.5; color:#0f172a;">
+                                Estimado(a) <strong>{{destinatario}}</strong>,
+                            </p>
+
+                            <p style="margin:0 0 20px 0; font-size:15px; line-height:1.6; color:#334155;">
+                                Su póliza <strong>{{poliza}}</strong> fue emitida con recibo pendiente de pago. Para
+                                completar el proceso y activar su cobertura, puede realizar el pago en línea a través del
+                                siguiente enlace seguro.
+                            </p>
+
+                            <!-- Bloque de resumen / tabla de detalles -->
+                            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+                                style="background-color:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; margin-bottom:20px;">
+                                <tr>
+                                    <td style="padding:16px 20px;">
+                                        <p
+                                            style="margin:0 0 12px 0; font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; color:#3662ac;">
+                                            Detalle de la Cuota Pendiente
+                                        </p>
+                                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0"
+                                            border="0" style="font-size:14px; color:#334155;">
+                                            <tr>
+                                                <td style="padding:6px 0; color:#64748b; width:44%;">Póliza N°:</td>
+                                                <td style="padding:6px 0; font-weight:600; color:#0f172a;">{{poliza}}</td>
+                                            </tr>
+                                            {{#if recibo}}
+                                            <tr>
+                                                <td style="padding:6px 0; color:#64748b; border-top:1px solid #e2e8f0;">
+                                                    Recibo N°:</td>
+                                                <td
+                                                    style="padding:6px 0; font-weight:600; color:#0f172a; border-top:1px solid #e2e8f0;">
+                                                    {{recibo}}</td>
+                                            </tr>
+                                            {{/if}}
+                                            {{#if planNombre}}
+                                            <tr>
+                                                <td style="padding:6px 0; color:#64748b; border-top:1px solid #e2e8f0;">
+                                                    Plan:</td>
+                                                <td
+                                                    style="padding:6px 0; font-weight:600; color:#0f172a; border-top:1px solid #e2e8f0;">
+                                                    {{planNombre}}</td>
+                                            </tr>
+                                            {{/if}}
+                                            {{#if detalleCuota}}
+                                            <tr>
+                                                <td style="padding:6px 0; color:#64748b; border-top:1px solid #e2e8f0;">
+                                                    Modalidad:</td>
+                                                <td
+                                                    style="padding:6px 0; font-weight:600; color:#0f172a; border-top:1px solid #e2e8f0;">
+                                                    {{detalleCuota}}</td>
+                                            </tr>
+                                            {{/if}}
+                                            <tr>
+                                                <td style="padding:6px 0; color:#64748b; border-top:1px solid #e2e8f0;">
+                                                    Monto a pagar:</td>
+                                                <td
+                                                    style="padding:6px 0; font-weight:700; color:#00224f; border-top:1px solid #e2e8f0;">
+                                                    US$ {{montoUsd}}{{#if montoBs}} <span
+                                                        style="font-weight:400; color:#64748b;">(Bs.
+                                                        {{montoBs}})</span>{{/if}}
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <td style="padding:6px 0; color:#64748b; border-top:1px solid #e2e8f0;">
+                                                    Fecha / Vencimiento:</td>
+                                                <td
+                                                    style="padding:6px 0; font-weight:600; color:#0f172a; border-top:1px solid #e2e8f0;">
+                                                    {{vencimiento}}</td>
+                                            </tr>
+                                        </table>
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <!-- Botón CTA principal -->
+                            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+                                style="margin:24px 0 18px 0;">
+                                <tr>
+                                    <td align="center">
+                                        <a href="{{urlPago}}" target="_blank"
+                                            style="display:inline-block; background-color:#034cae; color:#ffffff; font-size:15px; font-weight:700; text-decoration:none; padding:13px 30px; border-radius:8px; margin:4px;">
+                                            Ver y pagar cuota
+                                        </a>
+                                    </td>
+                                </tr>
+                            </table>
+
+                            {{#if esFraccionado}}
+                            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+                                style="background-color:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #3662ac; border-radius:6px; margin-bottom:16px;">
+                                <tr>
+                                    <td style="padding:14px 16px; font-size:13.5px; line-height:1.5; color:#1e3a8a;">
+                                        <strong>Pago fraccionado:</strong> al ingresar al enlace deberá abonar la primera
+                                        cuota (Pago Móvil o Débito OTP) y autorizar la domiciliación en SyPago para el
+                                        cobro de las cuotas restantes.
+                                    </td>
+                                </tr>
+                            </table>
+                            {{/if}}
+
+                            {{#if aviso}}
+                            <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"
+                                style="background-color:#fffbeb; border:1px solid #fde68a; border-left:4px solid #d97706; border-radius:6px; margin-bottom:20px;">
+                                <tr>
+                                    <td style="padding:14px 16px; font-size:13.5px; line-height:1.5; color:#92400e;">
+                                        {{aviso}}
+                                    </td>
+                                </tr>
+                            </table>
+                            {{/if}}
+
+                            <p style="margin:0 0 14px 0; font-size:12.5px; line-height:1.5; color:#64748b; word-break:break-all;">
+                                Si el botón no funciona, copie y pegue el siguiente enlace en su navegador:<br>
+                                <a href="{{urlPago}}" target="_blank" style="color:#3662ac; text-decoration:underline;">{{urlPago}}</a>
+                            </p>
+
+                            <p style="margin:0; font-size:14px; line-height:1.6; color:#475569;">
+                                Si tiene alguna duda o consulta sobre esta operación, puede comunicarse con nuestro
+                                equipo de atención al cliente.
+                            </p>
+                        </td>
+                    </tr>
+
+                    <!-- Pie corporativo -->
+                    <tr>
+                        <td
+                            style="background-color:#f8fafc; border-top:1px solid #e2e8f0; padding:18px 32px; text-align:center; font-size:12px; color:#64748b; line-height:1.6;">
+                            <strong style="color:#00224f;">La Mundial de Seguros, C.A.</strong><br>
+                            Correo: <a href="mailto:info@lamundialdeseguros.com"
+                                style="color:#3662ac; text-decoration:none;">info@lamundialdeseguros.com</a>
+                            &nbsp;|&nbsp;
+                            Web: <a href="https://lamundialdeseguros.com/"
+                                style="color:#3662ac; text-decoration:none;">lamundialdeseguros.com</a><br>
+                            <span>Este es un correo informativo generado automáticamente, por favor no responder
+                                directamente.</span>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    </table>
+</body>
+
+</html>

@@ -178,6 +178,7 @@ test('buildCheckoutLinkRequest and createNexusPaymentSession call POST /api/flow
         nombre: 'Ana',
         apellido: 'Perez',
         telefono: '04141234567',
+        email: 'ana@perez.test',
       },
     },
     meta: {},
@@ -199,6 +200,7 @@ test('buildCheckoutLinkRequest and createNexusPaymentSession call POST /api/flow
   assert.equal(body.rules.onSuccess.webhookUrl, 'http://127.0.0.1:4004/api/payment-links/notify');
   assert.equal(body.payload.notifyUrl, 'http://127.0.0.1:4004/api/payment-links/notify');
   assert.equal(body.payload.whatsappPhone, '584141234567');
+  assert.equal(body.payload.customerEmail, 'ana@perez.test');
   assert.equal(body.payload.insuredName, 'Ana Perez');
   assert.equal(body.payload.amountUsd, checkoutInfo.totalUsd);
   assert.equal(body.payload.deferredPolicyCheckout, true);
@@ -282,6 +284,7 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
   let emitCalls = 0;
   let sessionCalls = 0;
   const whatsappCalls = [];
+  const pendingEmailCalls = [];
 
   const router = createPaymentLinksRouter({
     hasApiKeyFn: () => true,
@@ -294,6 +297,12 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
       return normalized
         ? { sent: true, to: normalized }
         : { sent: false, to: null, error: 'Número inválido' };
+    },
+    sendCuotaPendienteEmailFn: async (args) => {
+      pendingEmailCalls.push(args);
+      return args.toEmail
+        ? { sent: true, to: args.toEmail }
+        : { sent: false, to: null, skipped: true };
     },
     emitPolicyFn: async () => {
       emitCalls += 1;
@@ -341,9 +350,10 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
       flow: 'rcv',
       frecuencia: 'M',
       whatsappPhone: '584241234567',
+      customerEmail: 'luis@diaz.test',
       state: {
         quote: { mprima: 6000, mprimaext: 120, primaCuotaInicial: 0, ptasa: 50 },
-        tomador: { tipoDoc: 'V', identificacion: '11223344', nombre: 'Luis', apellido: 'Diaz', telefono: '04141112233' },
+        tomador: { tipoDoc: 'V', identificacion: '11223344', nombre: 'Luis', apellido: 'Diaz', telefono: '04141112233', email: 'luis@diaz.test' },
       },
     };
 
@@ -357,6 +367,16 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     assert.equal((await invalidPhoneRes.json()).code, 'INVALID_WHATSAPP_PHONE');
     assert.equal(emitCalls, 0);
 
+    // 400 when explicit customerEmail is invalid before calling emitPolicyFn
+    const invalidEmailRes = await fetch(`${authSrv.baseUrl}/api/payment-links/emit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...payload, customerEmail: 'correo-malo' }),
+    });
+    assert.equal(invalidEmailRes.status, 400);
+    assert.equal((await invalidEmailRes.json()).code, 'INVALID_EMAIL');
+    assert.equal(emitCalls, 0);
+
     const r1 = await fetch(`${authSrv.baseUrl}/api/payment-links/emit`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -368,6 +388,7 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     assert.match(d1.paymentUrl, /sid=1/);
     assert.match(d1.paymentUrl, /emp=5&grp=13/);
     assert.deepEqual(d1.whatsapp, { sent: true, to: '584241234567' });
+    assert.deepEqual(d1.email, { sent: true, to: 'luis@diaz.test' });
     assert.equal(emitCalls, 1);
 
     // Same sessionId reuses emission without calling emitPolicyFn again
@@ -381,9 +402,10 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     assert.equal(d2.reusedEmission, true);
     assert.match(d2.paymentUrl, /sid=2/);
     assert.deepEqual(d2.whatsapp, { sent: true, to: '584241234567' });
+    assert.deepEqual(d2.email, { sent: true, to: 'luis@diaz.test' });
     assert.equal(emitCalls, 1);
 
-    // /regenerate creates a new checkout-link URL on the existing policy without re-emitting and sends WhatsApp
+    // /regenerate creates a new checkout-link URL on the existing policy without re-emitting and sends WhatsApp + email
     const r3 = await fetch(`${authSrv.baseUrl}/api/payment-links/regenerate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -391,6 +413,7 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
         flow: 'rcv',
         frecuencia: 'M',
         whatsappPhone: '0414-9998877',
+        customerEmail: 'nuevo@correo.test',
         policy: d1.policy,
         state: payload.state,
       }),
@@ -399,7 +422,10 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     const d3 = await r3.json();
     assert.match(d3.paymentUrl, /sid=3/);
     assert.deepEqual(d3.whatsapp, { sent: true, to: '584149998877' });
+    assert.deepEqual(d3.email, { sent: true, to: 'nuevo@correo.test' });
     assert.equal(whatsappCalls.length, 3);
+    assert.equal(pendingEmailCalls.length, 3);
+    assert.equal(pendingEmailCalls[2].toEmail, 'nuevo@correo.test');
     assert.equal(whatsappCalls[0].insuredName, 'Luis Diaz');
     assert.equal(whatsappCalls[0].cnpoliza, '1-101-900');
     assert.equal(whatsappCalls[0].amountUsd, 10);
@@ -582,10 +608,12 @@ test('Meta WhatsApp templates poliza_cuota_pendiente_qa and pago_recibido_poliza
   }
 });
 
-test('POST /api/payment-links/notify activates receipt in Sis2000, sends Meta WhatsApp and enforces idempotency', async () => {
+test('POST /api/payment-links/notify activates receipt in Sis2000, sends Meta WhatsApp + SendGrid email and enforces idempotency', async () => {
   let activateCalls = 0;
   const waCalls = [];
+  const emailCalls = [];
   let failWhatsapp = false;
+  let failEmail = false;
   let simulateCollectionError = false;
 
   const router = createPaymentLinksRouter({
@@ -602,6 +630,11 @@ test('POST /api/payment-links/notify activates receipt in Sis2000, sends Meta Wh
       waCalls.push(args);
       if (failWhatsapp) throw new Error('Meta unavailable');
       return { sent: true, to: '584141234567' };
+    },
+    sendPagoRecibidoEmailFn: async (args) => {
+      emailCalls.push(args);
+      if (failEmail) throw new Error('SendGrid unavailable');
+      return { sent: true, to: args.toEmail || 'maria@perez.test' };
     },
   });
 
@@ -636,17 +669,18 @@ test('POST /api/payment-links/notify activates receipt in Sis2000, sends Meta Wh
     assert.equal(waCalls.length, 0);
     simulateCollectionError = false;
 
-    // 3. Valid notification -> activates + sends Meta WhatsApp + returns url_ingreso_caja
+    // 3. Valid notification -> activates + sends Meta WhatsApp + SendGrid email + returns url_ingreso_caja
     const validBody = {
       status: 'ok',
       paymentVerified: true,
-      payment: { method: 'otp', transactionId: 'tx-ok', amount: 1275, paidOn: '2026-12-15' },
+      payment: { method: 'otp', transactionId: 'tx-ok', reference: 'REF-100', amount: 1275, paidOn: '2026-12-15' },
       checkout: { totalUsd: 25.5, totalVes: 1275, exchangeRate: 50 },
       payload: {
         cnpoliza: 'C-6-1697',
         cnrecibo: 'REC-25251',
         urlpoliza: 'https://qaapi.lamundialdeseguros.com/sis2000/poliza/C-6-1697/2026/10/',
         whatsappPhone: '584141234567',
+        customerEmail: 'maria@perez.test',
         insuredName: 'María Pérez',
         amountUsd: 25.5,
       },
@@ -662,11 +696,15 @@ test('POST /api/payment-links/notify activates receipt in Sis2000, sends Meta Wh
     assert.equal(body.activated, true);
     assert.equal(body.url_ingreso_caja, 'https://qaapi.lamundialdeseguros.com/sis2000/ingreso_caja/25251/');
     assert.deepEqual(body.whatsapp, { sent: true, to: '584141234567' });
+    assert.deepEqual(body.email, { sent: true, to: 'maria@perez.test' });
     assert.equal(waCalls.length, 1);
+    assert.equal(emailCalls.length, 1);
+    assert.equal(emailCalls[0].toEmail, 'maria@perez.test');
+    assert.equal(emailCalls[0].reference, 'REF-100');
     assert.equal(waCalls[0].cnrecibo, 'REC-25251');
     assert.equal(waCalls[0].cnpoliza, 'C-6-1697');
 
-    // 4. Duplicate notification -> idempotent: true without double activation/WhatsApp
+    // 4. Duplicate notification -> idempotent: true without double activation/WhatsApp/email
     r = await fetch(`${srv.baseUrl}/api/payment-links/notify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -677,9 +715,11 @@ test('POST /api/payment-links/notify activates receipt in Sis2000, sends Meta Wh
     assert.equal(body.idempotent, true);
     assert.equal(activateCalls, 2);
     assert.equal(waCalls.length, 1);
+    assert.equal(emailCalls.length, 1);
 
-    // 5. WhatsApp error does not fail 200 activation
+    // 5. WhatsApp & SendGrid errors do not fail 200 activation
     failWhatsapp = true;
+    failEmail = true;
     r = await fetch(`${srv.baseUrl}/api/payment-links/notify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -692,6 +732,7 @@ test('POST /api/payment-links/notify activates receipt in Sis2000, sends Meta Wh
     body = await r.json();
     assert.equal(body.activated, true);
     assert.equal(body.whatsapp.sent, false);
+    assert.equal(body.email.sent, false);
   } finally {
     await srv.close();
   }
