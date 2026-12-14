@@ -4,12 +4,15 @@
  *   POST /api/payment-links/emit       → valida permiso, emite pendiente y genera link SSO
  *   POST /api/payment-links/regenerate → genera un nuevo link SSO sobre póliza ya emitida (sin re-emitir)
  */
+const crypto = require('crypto');
 const express = require('express');
+const jwt = require('jsonwebtoken');
 const emisionRoutes = require('./emision');
 const personasRoutes = require('./personas');
 const patrimonialRoutes = require('./patrimonial');
 const exelixiRoutes = require('./exelixiEmission');
 const { fetchCanalVisibility, resolveEntityContext } = require('../services/canalClient');
+const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
 const {
   getNexusApiKey,
   allowsEmitPendingServer,
@@ -20,12 +23,127 @@ const {
   resolveAllowedPayersIfRestricted,
   normalizeWhatsappPhone,
   resolveInsuredPhoneFromState,
-  sendPaymentLinkWhatsapp,
+  resolveInsuredNameFromState,
+  resolveEmissionDueDate,
+  resolveDeferredNotifyUrl,
+  sendCuotaPendienteWhatsapp,
+  sendPagoRecibidoWhatsapp,
 } = require('../services/paymentLinkService');
 
 const SESSION_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
-const _sessionEmissions = new Map(); // sessionId → { createdAt, response }
+const NOTIFY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const _sessionEmissions = new Map(); // sessionId → { createdAt, policy, checkoutInfo }
 const _inflightSessions = new Set();
+
+function round2(n) {
+  return Math.round(Number(n) * 100) / 100;
+}
+
+function getDeferredVerifySecrets() {
+  return [
+    ...new Set(
+      [
+        process.env.TENANT_TOKEN_SECRET,
+        process.env.NEXUS_JWT_SECRET,
+        process.env.JWT_SECRET,
+      ]
+        .map((s) => (typeof s === 'string' ? s.trim() : ''))
+        .filter(Boolean),
+    ),
+  ];
+}
+
+function verifyAnyTenantJwt(token) {
+  const secrets = getDeferredVerifySecrets();
+  let lastErr;
+  for (const secret of secrets) {
+    try {
+      return jwt.verify(token, secret, { ignoreExpiration: true });
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error('NEXUS_TOKEN_INVALID');
+}
+
+function timingSafeSecretMatch(provided, expected) {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(String(provided));
+  const b = Buffer.from(String(expected));
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Auth dedicada para `POST /api/payment-links/notify`:
+ * acepta secreto compartido `x-deferred-notify-secret`, JWT `tenant_access` de cualquier
+ * submódulo (p.ej. Pagos) o proxy interno local 127.0.0.1.
+ */
+function deferredNotifyAuth(req, res, next) {
+  const expectedSecret = String(process.env.DEFERRED_NOTIFY_SECRET || '').trim();
+  const providedSecret = req.headers['x-deferred-notify-secret'];
+  if (expectedSecret && timingSafeSecretMatch(providedSecret, expectedSecret)) {
+    return next();
+  }
+
+  const rawAuth = req.headers.authorization || req.headers['x-nexus-token'];
+  const token = rawAuth && typeof rawAuth === 'string'
+    ? rawAuth.replace(/^Bearer\s+/i, '').trim()
+    : null;
+
+  if (process.env.NEXUS_AUTH_ENABLED !== 'true') {
+    if (token) {
+      try {
+        const decoded = jwt.decode(token);
+        if (decoded && typeof decoded === 'object') {
+          req.empresa = { id: decoded.empresaId || 1 };
+          req.submoduloId = decoded.submoduloId;
+          req.nexusMetadata = decoded.metadata || {};
+          req.nexusToken = token;
+        }
+      } catch { /* ignore */ }
+    }
+    return next();
+  }
+
+  if (token) {
+    try {
+      const payload = verifyAnyTenantJwt(token);
+      if (payload?.type !== 'tenant_access' || !payload.empresaId || !payload.submoduloId) {
+        return res.status(401).json({
+          success: false,
+          code: 'DEFERRED_NOTIFY_INVALID_TOKEN',
+          message: 'Token inválido para notificar pago diferido.',
+        });
+      }
+      req.empresa = {
+        id: payload.empresaId,
+        nombre: typeof payload.empresaNombre === 'string' ? payload.empresaNombre : undefined,
+      };
+      req.submoduloId = payload.submoduloId;
+      req.nexusToken = token;
+      req.nexusMetadata = payload.metadata || {};
+      return next();
+    } catch {
+      return res.status(401).json({
+        success: false,
+        code: 'DEFERRED_NOTIFY_INVALID_TOKEN',
+        message: 'Token inválido o expirado para notificar pago diferido.',
+      });
+    }
+  }
+
+  const remoteAddr = req.socket?.remoteAddress ?? req.connection?.remoteAddress ?? '';
+  if (remoteAddr === '127.0.0.1' || remoteAddr === '::ffff:127.0.0.1') {
+    return next();
+  }
+
+  return res.status(401).json({
+    success: false,
+    code: 'DEFERRED_NOTIFY_UNAUTHORIZED',
+    message: 'No autorizado para notificar pago diferido.',
+  });
+}
 
 function _pruneSessionCache() {
   if (_sessionEmissions.size <= 200) return;
@@ -163,11 +281,25 @@ function createPaymentLinksRouter(deps = {}) {
   const router = express.Router();
   const emitPolicyFn = deps.emitPolicyFn || defaultEmitPolicy;
   const createSessionFn = deps.createSessionFn || createNexusPaymentSession;
-  const sendWhatsappFn = deps.sendWhatsappFn || sendPaymentLinkWhatsapp;
+  const sendWhatsappFn = deps.sendWhatsappFn || sendCuotaPendienteWhatsapp;
+  const sendPagoRecibidoWhatsappFn = deps.sendPagoRecibidoWhatsappFn || sendPagoRecibidoWhatsapp;
+  const activateReceiptFn = deps.activateReceiptFn || resolveIngresoCajaAfterPayment;
   const resolveFlowContextFn = deps.resolveFlowContextFn || resolveCheckoutFlowContext;
   const fetchVisibilityFn = deps.fetchVisibilityFn || fetchCanalVisibility;
   const resolveAllowedPayersFn = deps.resolveAllowedPayersFn || resolveAllowedPayersIfRestricted;
+  const resolveNotifyUrlFn = deps.resolveNotifyUrlFn || resolveDeferredNotifyUrl;
   const hasApiKeyFn = deps.hasApiKeyFn || (() => Boolean(getNexusApiKey()));
+
+  const _notifiedReceipts = new Map(); // cnrecibo -> { createdAt, body }
+  const _inflightNotifications = new Map();
+
+  function _pruneNotifyCache() {
+    if (_notifiedReceipts.size <= 500) return;
+    const now = Date.now();
+    for (const [k, v] of _notifiedReceipts) {
+      if (now - v.createdAt > NOTIFY_CACHE_TTL_MS) _notifiedReceipts.delete(k);
+    }
+  }
 
   function resolveTargetPhone(body, state, flow) {
     const explicit = String(body?.whatsappPhone ?? '').trim();
@@ -251,6 +383,9 @@ function createPaymentLinksRouter(deps = {}) {
       if (cached && Date.now() - cached.createdAt <= SESSION_CACHE_TTL_MS && cached.policy?.cnpoliza) {
         try {
           const checkoutInfo = cached.checkoutInfo;
+          const insuredName = resolveInsuredNameFromState(state, flow);
+          const dueDate = resolveEmissionDueDate(cached.policy, state);
+          const notifyUrl = resolveNotifyUrlFn();
           const { empresaId, moduloGroupId } = await resolveFlowContextFn({ req, state, sessionId });
           const allowedPayers = await resolveAllowedPayersFn({
             empresaId,
@@ -266,12 +401,19 @@ function createPaymentLinksRouter(deps = {}) {
             policy: cached.policy,
             checkoutInfo,
             allowedPayers,
+            notifyUrl,
+            whatsappPhone: targetPhone,
+            insuredName,
           });
           const session = await createSessionFn(checkoutBody, {
             publicOriginHint: resolvePublicOriginHint(req),
           });
           const whatsapp = await sendWhatsappFn({
             toPhone: targetPhone,
+            insuredName,
+            cnpoliza: cached.policy.cnpoliza,
+            amountUsd: checkoutInfo.totalUsd,
+            dueDate,
             checkoutUrl: session.redirect_url,
           });
           return res.status(200).json({
@@ -354,6 +496,9 @@ function createPaymentLinksRouter(deps = {}) {
       });
 
       try {
+        const insuredName = resolveInsuredNameFromState(state, flow);
+        const dueDate = resolveEmissionDueDate(policy, state);
+        const notifyUrl = resolveNotifyUrlFn();
         const checkoutBody = buildCheckoutLinkRequest({
           empresaId: flowCtx.empresaId,
           moduloGroupId: flowCtx.moduloGroupId,
@@ -363,12 +508,19 @@ function createPaymentLinksRouter(deps = {}) {
           policy,
           checkoutInfo,
           allowedPayers,
+          notifyUrl,
+          whatsappPhone: targetPhone,
+          insuredName,
         });
         const session = await createSessionFn(checkoutBody, {
           publicOriginHint: resolvePublicOriginHint(req),
         });
         const whatsapp = await sendWhatsappFn({
           toPhone: targetPhone,
+          insuredName,
+          cnpoliza: policy.cnpoliza,
+          amountUsd: checkoutInfo.totalUsd,
+          dueDate,
           checkoutUrl: session.redirect_url,
         });
 
@@ -448,6 +600,9 @@ function createPaymentLinksRouter(deps = {}) {
         cnrecibo: policy.cnrecibo || '',
       });
       const sessionId = String(body.sessionId || state?.sessionId || '').trim();
+      const insuredName = resolveInsuredNameFromState(state, flow);
+      const dueDate = resolveEmissionDueDate(policy, state);
+      const notifyUrl = resolveNotifyUrlFn();
       const { empresaId, moduloGroupId } = await resolveFlowContextFn({ req, state, sessionId });
       const allowedPayers = await resolveAllowedPayersFn({
         empresaId,
@@ -463,12 +618,19 @@ function createPaymentLinksRouter(deps = {}) {
         policy,
         checkoutInfo,
         allowedPayers,
+        notifyUrl,
+        whatsappPhone: targetPhone,
+        insuredName,
       });
       const session = await createSessionFn(checkoutBody, {
         publicOriginHint: resolvePublicOriginHint(req),
       });
       const whatsapp = await sendWhatsappFn({
         toPhone: targetPhone,
+        insuredName,
+        cnpoliza: policy.cnpoliza,
+        amountUsd: checkoutInfo.totalUsd,
+        dueDate,
         checkoutUrl: session.redirect_url,
       });
 
@@ -490,11 +652,184 @@ function createPaymentLinksRouter(deps = {}) {
     }
   });
 
+  async function handleDeferredNotify(req, res) {
+    const body = req.body || {};
+    const statusNorm = body.status != null ? String(body.status).trim().toLowerCase() : 'ok';
+    if (body.paymentVerified !== true || (statusNorm && statusNorm !== 'ok')) {
+      return res.status(200).json({
+        success: true,
+        activated: false,
+        ignored: true,
+        reason: 'payment_not_verified',
+      });
+    }
+
+    const p = body.payload && typeof body.payload === 'object' ? body.payload : {};
+    const pay = (body.payment && typeof body.payment === 'object' ? body.payment : null)
+      || (body.paymentCapture && typeof body.paymentCapture === 'object' ? body.paymentCapture : null);
+    const chk = body.checkout && typeof body.checkout === 'object' ? body.checkout : {};
+
+    const cleanPoliza = String(p.cnpoliza || p.numeroPoliza || body.cnpoliza || '').trim();
+    const cleanRecibo = String(p.cnrecibo || body.cnrecibo || '').trim();
+
+    if (!cleanRecibo) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_RECIBO',
+        message: 'cnrecibo es obligatorio para activar el recibo.',
+      });
+    }
+    if (!pay) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_PAYMENT',
+        message: 'payment es obligatorio para activar el recibo.',
+      });
+    }
+
+    const cached = _notifiedReceipts.get(cleanRecibo);
+    if (cached && Date.now() - cached.createdAt <= NOTIFY_CACHE_TTL_MS) {
+      return res.status(200).json({
+        ...cached.body,
+        idempotent: true,
+      });
+    }
+
+    if (_inflightNotifications.has(cleanRecibo)) {
+      const inflight = await _inflightNotifications.get(cleanRecibo);
+      return res.status(inflight.status).json(inflight.body);
+    }
+
+    const workPromise = (async () => {
+      const metadata = {};
+      const mpagoFallback = Number(
+        p.mpagoFallback ?? body.mpagoFallback ?? chk?.totalVes ?? pay.amount ?? 0,
+      );
+
+      let resolvedUrl;
+      try {
+        resolvedUrl = await activateReceiptFn(
+          { paymentVerified: true, paymentCapture: pay },
+          { cnrecibo: cleanRecibo, mpagoFallback, metadata },
+        );
+      } catch (err) {
+        return {
+          status: err.httpStatus || err.status || 502,
+          body: {
+            success: false,
+            code: err.code || 'COLLECTION_ACTIVATE_ERROR',
+            message: err.message || 'No se pudo activar el recibo en Sis2000.',
+          },
+        };
+      }
+
+      if (metadata.collectionError) {
+        try {
+          const { registrarPendiente: regPend } = require('../services/postEmisionPendiente');
+          regPend({
+            flujo: 'payment_link_notify',
+            step: 'cobro_error',
+            error: metadata.collectionError,
+            state: { paymentVerified: true, paymentCapture: pay },
+            cnpoliza: cleanPoliza || undefined,
+            cnrecibo: cleanRecibo,
+          });
+        } catch {
+          /* postEmisionPendiente es opcional según rama */
+        }
+        return {
+          status: 502,
+          body: {
+            success: false,
+            code: 'COLLECTION_ACTIVATE_ERROR',
+            message: metadata.collectionError,
+          },
+        };
+      }
+
+      if (metadata.collectionSkipped) {
+        return {
+          status: 400,
+          body: {
+            success: false,
+            code: 'COLLECTION_SKIPPED',
+            message: `No se pudo activar el recibo (${metadata.collectionSkipped}).`,
+          },
+        };
+      }
+
+      const url_ingreso_caja = resolvedUrl
+        || metadata.collection?.ingresoCaja
+        || metadata.collection?.url_ingreso_caja
+        || null;
+      const urlpoliza = String(p.urlpoliza || body.urlpoliza || '').trim();
+      const toPhone = String(p.whatsappPhone || body.whatsappPhone || pay.sourcePhone || '').trim();
+      const insuredName = String(
+        p.insuredName || body.insuredName || chk?.payer?.name || 'Cliente',
+      ).trim() || 'Cliente';
+      const amountUsd = p.amountUsd != null
+        ? Number(p.amountUsd)
+        : (chk?.totalUsd != null
+          ? Number(chk.totalUsd)
+          : (pay.amount && Number(chk?.exchangeRate) > 0
+            ? round2(Number(pay.amount) / Number(chk.exchangeRate))
+            : 0));
+      const paidDate = pay.paidOn || pay.fpago || pay.verifiedOn || new Date();
+
+      let whatsapp;
+      try {
+        whatsapp = await sendPagoRecibidoWhatsappFn({
+          toPhone,
+          insuredName,
+          cnrecibo: cleanRecibo,
+          cnpoliza: cleanPoliza,
+          amountUsd,
+          paidDate,
+          urlpoliza,
+          urlIngresoCaja: url_ingreso_caja || '',
+        });
+      } catch (waErr) {
+        whatsapp = {
+          sent: false,
+          to: normalizeWhatsappPhone(toPhone) || null,
+          error: waErr?.message || 'Error enviando WhatsApp de pago recibido.',
+        };
+      }
+
+      const okBody = {
+        success: true,
+        activated: true,
+        cnpoliza: cleanPoliza || null,
+        cnrecibo: cleanRecibo,
+        urlpoliza: urlpoliza || null,
+        url_ingreso_caja,
+        collection: metadata.collection || null,
+        whatsapp,
+      };
+      _pruneNotifyCache();
+      _notifiedReceipts.set(cleanRecibo, { createdAt: Date.now(), body: okBody });
+      return { status: 200, body: okBody };
+    })();
+
+    _inflightNotifications.set(cleanRecibo, workPromise);
+    try {
+      const result = await workPromise;
+      return res.status(result.status).json(result.body);
+    } finally {
+      _inflightNotifications.delete(cleanRecibo);
+    }
+  }
+
+  router.post('/notify', handleDeferredNotify);
+  router.handleDeferredNotify = handleDeferredNotify;
+  router.deferredNotifyAuth = deferredNotifyAuth;
+
   return router;
 }
 
 const defaultRouter = createPaymentLinksRouter();
 defaultRouter.createPaymentLinksRouter = createPaymentLinksRouter;
+defaultRouter.deferredNotifyAuth = deferredNotifyAuth;
 defaultRouter._internal = { _sessionEmissions, normalizeFlow };
 
 module.exports = defaultRouter;

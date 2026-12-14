@@ -271,6 +271,9 @@ function buildCheckoutPayload({
   policy,
   checkoutInfo,
   allowedPayers = null,
+  notifyUrl,
+  whatsappPhone,
+  insuredName,
 }) {
   const m = meta && typeof meta === 'object' ? meta : {};
   const cproductor = String(m.cproductor || process.env.LAMUNDIAL_PRODUCTOR || '80080').trim();
@@ -281,6 +284,15 @@ function buildCheckoutPayload({
   const productKey = (flow === 'personas' || flow === 'proveedor')
     ? 'funerario'
     : (flow === 'patrimonial' ? 'patrimoniales' : 'rcv');
+
+  const resolvedNotifyUrl = notifyUrl !== undefined
+    ? String(notifyUrl || '').trim()
+    : resolveDeferredNotifyUrl();
+  const normalizedPhone = normalizeWhatsappPhone(
+    whatsappPhone || resolveInsuredPhoneFromState(state, flow),
+  );
+  const resolvedInsuredName =
+    String(insuredName || resolveInsuredNameFromState(state, flow) || 'Cliente').trim() || 'Cliente';
 
   const canalContext = {};
   const copyKeys = [
@@ -315,6 +327,7 @@ function buildCheckoutPayload({
       autoRedirect: false,
       onSuccess: {
         mode: 'none',
+        ...(resolvedNotifyUrl ? { webhookUrl: resolvedNotifyUrl } : {}),
       },
     },
     payer: pickPayerFromState(state),
@@ -339,6 +352,10 @@ function buildCheckoutPayload({
       requireFirstPayment: checkoutInfo.fraccionado,
       requireDomiciliacion: checkoutInfo.fraccionado,
       exelixiCatalog: Boolean(policy?.metadata?.exelixiCatalog),
+      ...(resolvedNotifyUrl ? { notifyUrl: resolvedNotifyUrl } : {}),
+      ...(normalizedPhone ? { whatsappPhone: normalizedPhone } : {}),
+      insuredName: resolvedInsuredName,
+      ...(checkoutInfo?.totalUsd != null ? { amountUsd: checkoutInfo.totalUsd } : {}),
       ...(Array.isArray(allowedPayers) && allowedPayers.length > 0 ? { allowedPayers } : {}),
     },
   };
@@ -431,8 +448,21 @@ function buildCheckoutLinkRequest({
   policy,
   checkoutInfo,
   allowedPayers = null,
+  notifyUrl,
+  whatsappPhone,
+  insuredName,
 }) {
-  const built = buildCheckoutPayload({ flow, state, meta, policy, checkoutInfo, allowedPayers });
+  const built = buildCheckoutPayload({
+    flow,
+    state,
+    meta,
+    policy,
+    checkoutInfo,
+    allowedPayers,
+    notifyUrl,
+    whatsappPhone,
+    insuredName,
+  });
   return {
     empresaId: Number(empresaId) || 1,
     moduloGroupId: Number(moduloGroupId),
@@ -444,8 +474,28 @@ function buildCheckoutLinkRequest({
 }
 
 /** Compatibilidad retroactiva: construye request legacy para `/api/auth/sso-delegate`. */
-function buildSsoDelegateRequest({ flow = 'rcv', state, meta = {}, policy, checkoutInfo, allowedPayers = null }) {
-  const built = buildCheckoutPayload({ flow, state, meta, policy, checkoutInfo, allowedPayers });
+function buildSsoDelegateRequest({
+  flow = 'rcv',
+  state,
+  meta = {},
+  policy,
+  checkoutInfo,
+  allowedPayers = null,
+  notifyUrl,
+  whatsappPhone,
+  insuredName,
+}) {
+  const built = buildCheckoutPayload({
+    flow,
+    state,
+    meta,
+    policy,
+    checkoutInfo,
+    allowedPayers,
+    notifyUrl,
+    whatsappPhone,
+    insuredName,
+  });
   return {
     target: 'pagos',
     cproductor: built.cproductor,
@@ -581,7 +631,130 @@ function resolveInsuredPhoneFromState(state = {}, flow = 'rcv') {
   return String(candidate || '').trim();
 }
 
-/** Extrae únicamente el JWT de `nexus_token` desde `checkoutUrl` (sin `&sid=...&fk=...`). */
+/** Formatea un monto USD para plantillas Meta con coma decimal (ej. 25.5 -> "25,50"). */
+function formatUsdForWhatsapp(amountUsd) {
+  const n = Number(amountUsd);
+  if (!Number.isFinite(n) || n < 0) return '0,00';
+  return n.toFixed(2).replace('.', ',');
+}
+
+/** Formatea una fecha a DD/MM/YYYY en zona America/Caracas evitando desfase UTC. */
+function formatDateDMY(input) {
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(trimmed)) return trimmed;
+    const iso = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  }
+  const candidate = input ? new Date(input) : new Date();
+  const date = Number.isNaN(candidate.getTime()) ? new Date() : candidate;
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'America/Caracas',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).formatToParts(date);
+  const byType = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return `${byType.day}/${byType.month}/${byType.year}`;
+}
+
+/** Obtiene el nombre completo del asegurado titular con fallback al tomador. */
+function resolveInsuredNameFromState(state = {}, flow = 'rcv') {
+  const s = state && typeof state === 'object' ? state : {};
+  const f = String(flow || 'rcv').trim().toLowerCase();
+  const fullName = (person) => (
+    person && typeof person === 'object'
+      ? [person.nombre, person.apellido].filter(Boolean).join(' ').trim()
+      : ''
+  );
+
+  if (f === 'personas' || f === 'proveedor' || f === 'funerario') {
+    const asegurados = Array.isArray(s.funeral?.asegurados) ? s.funeral.asegurados : [];
+    const titular = asegurados.find((p) => String(p?.parentesco) === '1') || asegurados[0];
+    const alt = s.sameInsured === false ? s.asegurado : s.tomador;
+    return fullName(titular) || fullName(alt) || fullName(s.tomador) || 'Cliente';
+  }
+
+  const person = s.sameInsured === false && s.asegurado ? s.asegurado : s.tomador;
+  return fullName(person) || fullName(s.tomador) || 'Cliente';
+}
+
+/** Resuelve la fecha de emisión/vigencia para vencimiento (DD/MM/YYYY). */
+function resolveEmissionDueDate(policy = {}, state = {}) {
+  const raw =
+    policy?.fdesde
+    || policy?.metadata?.fdesde
+    || policy?.emittedAt
+    || state?.fdesde
+    || new Date();
+  return formatDateDMY(raw);
+}
+
+/** Extrae el sufijo después de `/pagos/` (sin `/` inicial) para la plantilla Meta. */
+function extractCheckoutUrlSuffix(checkoutUrl) {
+  if (!checkoutUrl || typeof checkoutUrl !== 'string') return '';
+  const trimmed = checkoutUrl.trim();
+  if (!trimmed) return '';
+  let target = trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    target = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    /* usar string relativo tal cual */
+  }
+  const match = target.match(/\/pagos(?:\/(.*)|(\?.*|#.*))$/i);
+  if (match) {
+    const rest = match[1] ?? match[2] ?? '';
+    return rest.replace(/^\/+/, '').trim();
+  }
+  return '';
+}
+
+function extractUrlSuffixAfterPattern(rawUrl, regex) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  let target = trimmed;
+  try {
+    const parsed = new URL(trimmed);
+    target = `${parsed.pathname}${parsed.search}${parsed.hash}`;
+  } catch {
+    /* aceptar ruta relativa */
+  }
+  const match = target.match(regex);
+  if (!match || match.index == null) return '';
+  return target.slice(match.index + match[0].length).replace(/^\/+/, '').trim();
+}
+
+/** Extrae el sufijo después de `/poliza/` para botón 0 de `pago_recibido_poliza_qa`. */
+function extractPolizaPdfSuffix(urlpoliza) {
+  return extractUrlSuffixAfterPattern(urlpoliza, /\/poliza\//i);
+}
+
+/** Extrae el sufijo después de `/ingreso_caja/` (o `/ingreso-caja/`) para botón 1. */
+function extractIngresoCajaSuffix(urlIngresoCaja) {
+  return extractUrlSuffixAfterPattern(urlIngresoCaja, /\/ingreso[_-]caja\//i);
+}
+
+/** URL de callback que Emisión pasa a Nexus checkout-link (`payload.notifyUrl`). */
+function resolveDeferredNotifyUrl() {
+  const explicit = String(process.env.EMISION_NOTIFY_URL || '').trim();
+  if (explicit) return explicit;
+
+  const base = String(
+    process.env.EMISION_NOTIFY_BASE_URL || process.env.EMISION_PUBLIC_URL || '',
+  ).trim().replace(/\/+$/, '');
+  if (base) {
+    if (base.endsWith('/api/payment-links/notify')) return base;
+    if (base.endsWith('/api')) return `${base}/payment-links/notify`;
+    return `${base}/api/payment-links/notify`;
+  }
+
+  const port = parseInt(process.env.PORT, 10) || 4004;
+  return `http://127.0.0.1:${port}/api/payment-links/notify`;
+}
+
+/** Extrae únicamente el JWT de `nexus_token` desde `checkoutUrl` (compatibilidad). */
 function extractNexusTokenFromCheckoutUrl(checkoutUrl) {
   if (!checkoutUrl || typeof checkoutUrl !== 'string') return '';
   try {
@@ -593,35 +766,22 @@ function extractNexusTokenFromCheckoutUrl(checkoutUrl) {
   }
 }
 
-function resolveRaymundoWebhookUrl() {
-  const base = String(process.env.URL_RAYMUNDO || '').trim().replace(/\/+$/, '');
-  if (!base) return '';
-  if (base.endsWith('/lamundial-poliza-pendiente-pago')) return base;
-  return `${base}/lamundial-poliza-pendiente-pago`;
+function resolveRaymundoWhatsappUrl() {
+  return String(process.env.URL_RAYMUNDO || '').trim().replace(/\/+$/, '');
 }
 
-async function sendPaymentLinkWhatsapp({ toPhone, checkoutUrl, httpClient = axios } = {}) {
-  const to = normalizeWhatsappPhone(toPhone);
-  if (!to) {
-    return {
-      sent: false,
-      to: null,
-      error: 'Número de teléfono del asegurado inválido o vacío para WhatsApp.',
-    };
-  }
+const resolveRaymundoWebhookUrl = resolveRaymundoWhatsappUrl;
 
-  const nexusToken = extractNexusTokenFromCheckoutUrl(checkoutUrl);
-  if (!nexusToken) {
-    return {
-      sent: false,
-      to,
-      error: 'El enlace generado no contiene nexus_token para enviar por WhatsApp.',
-    };
-  }
-
-  const webhookUrl = resolveRaymundoWebhookUrl();
+async function postMetaWhatsappTemplate({
+  to,
+  templateName,
+  languageCode = 'es',
+  components,
+  httpClient = axios,
+}) {
+  const url = resolveRaymundoWhatsappUrl();
   const token = String(process.env.TOKEN_RAYMUNDO || '').trim();
-  if (!webhookUrl || !token) {
+  if (!url || !token) {
     return {
       sent: false,
       to,
@@ -631,35 +791,173 @@ async function sendPaymentLinkWhatsapp({ toPhone, checkoutUrl, httpClient = axio
 
   try {
     const res = await httpClient.post(
-      webhookUrl,
+      url,
       {
+        messaging_product: 'whatsapp',
         to,
-        nexus_token: nexusToken,
+        type: 'template',
+        template: {
+          name: templateName,
+          language: { code: languageCode },
+          components,
+        },
       },
       {
         headers: {
           'Content-Type': 'application/json',
-          'x-webhook-token': token,
+          Authorization: `Bearer ${token}`,
         },
         timeout: 15_000,
         validateStatus: () => true,
       },
     );
     if (res.status >= 200 && res.status < 300) {
-      return { sent: true, to };
+      const messageId = res.data?.messages?.[0]?.id;
+      return {
+        sent: true,
+        to,
+        ...(messageId ? { messageId } : {}),
+      };
     }
-    const detail = (res.data && typeof res.data === 'object' && (res.data.message || res.data.error))
-      ? String(res.data.message || res.data.error)
-      : `Raymundo WhatsApp HTTP ${res.status}`;
+    const detail = (res.data && typeof res.data === 'object'
+      && (res.data.error?.message || res.data.message || (typeof res.data.error === 'string' ? res.data.error : '')))
+      ? String(res.data.error?.message || res.data.message || res.data.error)
+      : `Meta WhatsApp HTTP ${res.status}`;
     return { sent: false, to, error: detail };
   } catch (err) {
     return {
       sent: false,
       to,
-      error: err.message || 'No se pudo conectar con el servicio de WhatsApp.',
+      error: err.message || 'No se pudo conectar con la API de WhatsApp (Meta).',
     };
   }
 }
+
+/** Envía plantilla Meta `poliza_cuota_pendiente_qa` con enlace de pago diferido. */
+async function sendCuotaPendienteWhatsapp({
+  toPhone,
+  insuredName,
+  cnpoliza,
+  amountUsd,
+  dueDate,
+  checkoutUrl,
+  httpClient = axios,
+} = {}) {
+  const to = normalizeWhatsappPhone(toPhone);
+  if (!to) {
+    return {
+      sent: false,
+      to: null,
+      error: 'Número de teléfono del asegurado inválido o vacío para WhatsApp.',
+    };
+  }
+
+  const urlSuffix = extractCheckoutUrlSuffix(checkoutUrl);
+  if (!urlSuffix) {
+    return {
+      sent: false,
+      to,
+      error: 'El enlace generado no contiene sufijo válido para enviar por WhatsApp.',
+    };
+  }
+
+  const templateName = String(
+    process.env.WHATSAPP_TEMPLATE_CUOTA_PENDIENTE || 'poliza_cuota_pendiente_qa',
+  ).trim();
+
+  return postMetaWhatsappTemplate({
+    to,
+    templateName,
+    languageCode: 'es',
+    httpClient,
+    components: [
+      {
+        type: 'body',
+        parameters: [
+          { type: 'text', text: String(insuredName || 'Cliente').trim() || 'Cliente' },
+          { type: 'text', text: String(cnpoliza || 'N/A').trim() || 'N/A' },
+          { type: 'text', text: formatUsdForWhatsapp(amountUsd) },
+          { type: 'text', text: formatDateDMY(dueDate) },
+        ],
+      },
+      {
+        type: 'button',
+        sub_type: 'url',
+        index: '0',
+        parameters: [{ type: 'text', text: urlSuffix }],
+      },
+    ],
+  });
+}
+
+/** Envía plantilla Meta `pago_recibido_poliza_qa` con cuadro de póliza e ingreso a caja. */
+async function sendPagoRecibidoWhatsapp({
+  toPhone,
+  insuredName,
+  cnrecibo,
+  cnpoliza,
+  amountUsd,
+  paidDate,
+  urlpoliza,
+  urlIngresoCaja,
+  httpClient = axios,
+} = {}) {
+  const to = normalizeWhatsappPhone(toPhone);
+  if (!to) {
+    return {
+      sent: false,
+      to: null,
+      error: 'Número de teléfono del asegurado inválido o vacío para WhatsApp.',
+    };
+  }
+
+  const polizaSuffix = extractPolizaPdfSuffix(urlpoliza);
+  const ingresoSuffix = extractIngresoCajaSuffix(urlIngresoCaja);
+  if (!polizaSuffix || !ingresoSuffix) {
+    return {
+      sent: false,
+      to,
+      error: 'Faltan los sufijos de cuadro de póliza o ingreso de caja para enviar por WhatsApp.',
+    };
+  }
+
+  const templateName = String(
+    process.env.WHATSAPP_TEMPLATE_PAGO_RECIBIDO || 'pago_recibido_poliza_qa',
+  ).trim();
+
+  return postMetaWhatsappTemplate({
+    to,
+    templateName,
+    languageCode: 'es',
+    httpClient,
+    components: [
+      {
+        type: 'body',
+        parameters: [
+          { type: 'text', text: String(insuredName || 'Cliente').trim() || 'Cliente' },
+          { type: 'text', text: String(cnrecibo || 'N/A').trim() || 'N/A' },
+          { type: 'text', text: String(cnpoliza || 'N/A').trim() || 'N/A' },
+          { type: 'text', text: formatUsdForWhatsapp(amountUsd) },
+          { type: 'text', text: formatDateDMY(paidDate) },
+        ],
+      },
+      {
+        type: 'button',
+        sub_type: 'url',
+        index: '0',
+        parameters: [{ type: 'text', text: polizaSuffix }],
+      },
+      {
+        type: 'button',
+        sub_type: 'url',
+        index: '1',
+        parameters: [{ type: 'text', text: ingresoSuffix }],
+      },
+    ],
+  });
+}
+
+const sendPaymentLinkWhatsapp = sendCuotaPendienteWhatsapp;
 
 module.exports = {
   getNexusApiKey,
@@ -676,7 +974,18 @@ module.exports = {
   rewriteRedirectUrlIfLocal,
   normalizeWhatsappPhone,
   resolveInsuredPhoneFromState,
+  resolveInsuredNameFromState,
+  resolveEmissionDueDate,
+  formatUsdForWhatsapp,
+  formatDateDMY,
+  extractCheckoutUrlSuffix,
+  extractPolizaPdfSuffix,
+  extractIngresoCajaSuffix,
+  resolveDeferredNotifyUrl,
   extractNexusTokenFromCheckoutUrl,
+  resolveRaymundoWhatsappUrl,
   resolveRaymundoWebhookUrl,
+  sendCuotaPendienteWhatsapp,
+  sendPagoRecibidoWhatsapp,
   sendPaymentLinkWhatsapp,
 };
