@@ -6,6 +6,7 @@ import { getEffectiveSsoMetadata } from '../lib/productor-selector';
 import {
   emitPendingWithPaymentLink,
   regeneratePaymentLink,
+  type EmailSendResult,
   type EmitPaymentLinkResponse,
   type PaymentLinkFlow,
   type WhatsappSendResult,
@@ -65,8 +66,14 @@ export function useDeferredPaymentLink(flow: PaymentLinkFlow) {
     result?.whatsapp
     ?? (storeRecord.deferredPaymentWhatsapp as WhatsappSendResult | undefined)
     ?? null;
+  const persistedEmail: EmailSendResult | null =
+    result?.email
+    ?? (storeRecord.deferredPaymentEmail as EmailSendResult | undefined)
+    ?? null;
   const savedWhatsappPhone =
     typeof storeRecord.deferredWhatsappPhone === 'string' ? storeRecord.deferredWhatsappPhone : '';
+  const savedCustomerEmail =
+    typeof storeRecord.deferredCustomerEmail === 'string' ? storeRecord.deferredCustomerEmail : '';
 
   async function emitAndCreateLink(opts?: {
     extraState?: Record<string, unknown>;
@@ -87,12 +94,13 @@ export function useDeferredPaymentLink(flow: PaymentLinkFlow) {
     if (opts?.extraState) Object.assign(statePayload, opts.extraState);
 
     const contact = resolveInsuredContactForWhatsapp(statePayload, flow);
-    const confirmedPhone = await confirmWhatsappPhone({
+    const confirmed = await confirmWhatsappPhone({
       initialPhone: savedWhatsappPhone || contact.phone,
+      initialEmail: savedCustomerEmail || contact.email,
       insuredName: contact.insuredName,
       isRegenerate: false,
     });
-    if (!confirmedPhone) return null;
+    if (!confirmed) return null;
 
     setBusy(true);
     try {
@@ -103,7 +111,8 @@ export function useDeferredPaymentLink(flow: PaymentLinkFlow) {
         frecuencia: opts?.frecuencia,
         ndias: opts?.ndias,
         sessionId: getCurrentSid(),
-        whatsappPhone: confirmedPhone,
+        whatsappPhone: confirmed.phone,
+        customerEmail: confirmed.email,
       });
       setResult(res);
       snap.setPolicy(res.policy);
@@ -113,14 +122,17 @@ export function useDeferredPaymentLink(flow: PaymentLinkFlow) {
         deferredPaymentUrl: res.paymentUrl,
         deferredPaymentCheckout: res.checkout,
         deferredPaymentWhatsapp: res.whatsapp,
-        deferredWhatsappPhone: confirmedPhone,
+        deferredPaymentEmail: res.email,
+        deferredWhatsappPhone: confirmed.phone,
+        deferredCustomerEmail: confirmed.email,
       });
 
       if (res.paymentUrl) {
         if (res.whatsapp?.sent && res.whatsapp.to) {
+          const emailNote = res.email?.sent && res.email.to ? ` y correo a ${res.email.to}` : '';
           toast.success(
-            'Póliza emitida y enviada por WhatsApp',
-            `Póliza ${res.policy.cnpoliza} · Enlace enviado a ${formatWhatsappPhoneDisplay(res.whatsapp.to)}.`,
+            'Póliza emitida y enviada',
+            `Póliza ${res.policy.cnpoliza} · Enlace enviado a ${formatWhatsappPhoneDisplay(res.whatsapp.to)}${emailNote}.`,
             6500,
           );
         } else if (res.whatsapp && !res.whatsapp.sent) {
@@ -164,12 +176,13 @@ export function useDeferredPaymentLink(flow: PaymentLinkFlow) {
     if (opts?.extraState) Object.assign(statePayload, opts.extraState);
 
     const contact = resolveInsuredContactForWhatsapp(statePayload, flow);
-    const confirmedPhone = await confirmWhatsappPhone({
+    const confirmed = await confirmWhatsappPhone({
       initialPhone: savedWhatsappPhone || contact.phone,
+      initialEmail: savedCustomerEmail || contact.email,
       insuredName: contact.insuredName,
       isRegenerate: true,
     });
-    if (!confirmedPhone) return;
+    if (!confirmed) return;
 
     setRegenerating(true);
     try {
@@ -180,7 +193,8 @@ export function useDeferredPaymentLink(flow: PaymentLinkFlow) {
         plan: snap.selectedPlan?.cplan,
         frecuencia: opts?.frecuencia,
         sessionId: getCurrentSid(),
-        whatsappPhone: confirmedPhone,
+        whatsappPhone: confirmed.phone,
+        customerEmail: confirmed.email,
       });
       setResult(res);
       await window.__bridge?.save?.({
@@ -188,13 +202,16 @@ export function useDeferredPaymentLink(flow: PaymentLinkFlow) {
         deferredPaymentUrl: res.paymentUrl,
         deferredPaymentCheckout: res.checkout,
         deferredPaymentWhatsapp: res.whatsapp,
-        deferredWhatsappPhone: confirmedPhone,
+        deferredPaymentEmail: res.email,
+        deferredWhatsappPhone: confirmed.phone,
+        deferredCustomerEmail: confirmed.email,
       });
       if (res.paymentUrl) {
         if (res.whatsapp?.sent && res.whatsapp.to) {
+          const emailNote = res.email?.sent && res.email.to ? ` y correo a ${res.email.to}` : '';
           toast.success(
             'Enlace regenerado y enviado',
-            `Nuevo enlace enviado por WhatsApp a ${formatWhatsappPhoneDisplay(res.whatsapp.to)}.`,
+            `Nuevo enlace enviado por WhatsApp a ${formatWhatsappPhoneDisplay(res.whatsapp.to)}${emailNote}.`,
           );
         } else if (res.whatsapp && !res.whatsapp.sent) {
           toast.warning(
@@ -227,12 +244,13 @@ export function useDeferredPaymentLink(flow: PaymentLinkFlow) {
       paymentLinkError: result?.paymentLinkError,
       checkout: persistedCheckout,
       whatsapp: persistedWhatsapp,
+      email: persistedEmail,
       regenerating,
       onRegenerate: () => void handleRegenerate(),
       onNewQuote: handleNewQuote,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [persistedPolicy, persistedUrl, result?.paymentLinkError, persistedCheckout, persistedWhatsapp, regenerating]);
+  }, [persistedPolicy, persistedUrl, result?.paymentLinkError, persistedCheckout, persistedWhatsapp, persistedEmail, regenerating]);
 
   return {
     canGenerate,

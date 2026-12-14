@@ -2,16 +2,22 @@ import { create } from 'zustand';
 
 export interface WhatsappConfirmRequest {
   initialPhone: string;
+  initialEmail?: string;
   insuredName: string;
   isRegenerate: boolean;
+}
+
+export interface WhatsappConfirmResult {
+  phone: string;
+  email: string;
 }
 
 interface WhatsappConfirmState {
   open: boolean;
   request: WhatsappConfirmRequest | null;
-  resolver: ((confirmedNormalizedPhone: string | null) => void) | null;
-  ask: (request: WhatsappConfirmRequest) => Promise<string | null>;
-  accept: (normalizedPhone: string) => void;
+  resolver: ((confirmed: WhatsappConfirmResult | null) => void) | null;
+  ask: (request: WhatsappConfirmRequest) => Promise<WhatsappConfirmResult | null>;
+  accept: (confirmed: WhatsappConfirmResult) => void;
   cancel: () => void;
 }
 
@@ -23,7 +29,7 @@ export const useWhatsappConfirmStore = create<WhatsappConfirmState>((set, get) =
   ask: (request) => {
     const prev = get().resolver;
     if (prev) prev(null);
-    return new Promise<string | null>((resolve) => {
+    return new Promise<WhatsappConfirmResult | null>((resolve) => {
       set({
         open: true,
         request,
@@ -32,10 +38,10 @@ export const useWhatsappConfirmStore = create<WhatsappConfirmState>((set, get) =
     });
   },
 
-  accept: (normalizedPhone) => {
+  accept: (confirmed) => {
     const resolve = get().resolver;
     set({ open: false, request: null, resolver: null });
-    if (resolve) resolve(normalizedPhone);
+    if (resolve) resolve(confirmed);
   },
 
   cancel: () => {
@@ -45,6 +51,6 @@ export const useWhatsappConfirmStore = create<WhatsappConfirmState>((set, get) =
   },
 }));
 
-export function confirmWhatsappPhone(request: WhatsappConfirmRequest): Promise<string | null> {
+export function confirmWhatsappPhone(request: WhatsappConfirmRequest): Promise<WhatsappConfirmResult | null> {
   return useWhatsappConfirmStore.getState().ask(request);
 }

@@ -1,0 +1,15 @@
+{
+  "subject": "Enlace de pago pendiente — Póliza C-8-00000",
+  "subtitulo": "Enlace de pago de póliza emitida",
+  "destinatario": "María Pérez",
+  "poliza": "C-8-00000",
+  "recibo": "LM-987654",
+  "planNombre": "Salud Integral Familiar",
+  "detalleCuota": "1ª de 4 cuotas",
+  "esFraccionado": true,
+  "montoUsd": "25,50",
+  "montoBs": "1.275,00",
+  "vencimiento": "15/12/2026",
+  "urlPago": "https://nexusqa.exelixitech.com/pagos/?nexus_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.ejemplo&sid=3198&fk=LKcjXgJQJ2&wizardStep=5",
+  "aviso": "Por seguridad, este enlace de pago tiene una vigencia aproximada de 1 hora. Si expira, solicite a su productor un enlace nuevo."
+}

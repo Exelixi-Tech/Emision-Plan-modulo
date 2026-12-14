@@ -619,7 +619,7 @@ async function quoteAndEmit(state, overrides = {}) {
   const emailTo = String(
     payload.correo_tomador || payload.xcorreo_tomador || state?.tomador?.email || '',
   ).trim();
-  if (emailTo) {
+  if (emailTo && state?.skipPolicyEmissionEmail !== true) {
     const tomadorNombre = [
       payload.nombre_tomador || payload.xnombre_tomador,
       payload.apellido_tomador || payload.xapellido_tomador,

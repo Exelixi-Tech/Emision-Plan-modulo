@@ -31,17 +31,26 @@ export function formatWhatsappPhoneDisplay(raw: string | null | undefined): stri
   return `+${digits}`;
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function normalizeContactEmail(raw: string | null | undefined): string {
+  const clean = String(raw ?? '').trim().toLowerCase();
+  if (!clean || clean.length > 200) return '';
+  return EMAIL_RE.test(clean) ? clean : '';
+}
+
 interface PersonLike {
   nombre?: string;
   apellido?: string;
   telefono?: string;
+  email?: string;
   parentesco?: string | number;
 }
 
 export function resolveInsuredContactForWhatsapp(
   state: Record<string, unknown>,
   flow: string,
-): { phone: string; insuredName: string } {
+): { phone: string; email: string; insuredName: string } {
   const f = String(flow || 'rcv').trim().toLowerCase();
   const tomador = (state.tomador as PersonLike | undefined) || {};
   const asegurado = (state.asegurado as PersonLike | undefined) || {};
@@ -60,12 +69,19 @@ export function resolveInsuredContactForWhatsapp(
       || tomador.telefono
       || '',
     ).trim();
+    const email = String(
+      titular?.email
+      || (!sameInsured ? asegurado.email : '')
+      || tomador.email
+      || '',
+    ).trim();
     const insuredName = (titular && fullName(titular)) || (!sameInsured && fullName(asegurado)) || fullName(tomador);
-    return { phone, insuredName };
+    return { phone, email, insuredName };
   }
 
-  const primary = !sameInsured && (asegurado.telefono || fullName(asegurado)) ? asegurado : tomador;
+  const primary = !sameInsured && (asegurado.telefono || asegurado.email || fullName(asegurado)) ? asegurado : tomador;
   const phone = String(primary.telefono || tomador.telefono || '').trim();
+  const email = String(primary.email || tomador.email || '').trim();
   const insuredName = fullName(primary) || fullName(tomador);
-  return { phone, insuredName };
+  return { phone, email, insuredName };
 }
