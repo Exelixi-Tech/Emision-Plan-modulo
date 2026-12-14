@@ -29,6 +29,12 @@ const {
   sendCuotaPendienteWhatsapp,
   sendPagoRecibidoWhatsapp,
 } = require('../services/paymentLinkService');
+const {
+  normalizeEmail,
+  resolveInsuredEmailFromState,
+  sendCuotaPendienteEmail,
+  sendPagoRecibidoEmail,
+} = require('../services/sendgridMailService');
 
 const SESSION_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
 const NOTIFY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -237,6 +243,7 @@ async function defaultEmitPolicy({ req, flow, state, plan, frecuencia, ndias }) 
     ...(state && typeof state === 'object' ? state : {}),
     paymentVerified: false,
     paymentCapture: null,
+    skipPolicyEmissionEmail: true,
   };
 
   if (flow === 'exelixi') {
@@ -283,6 +290,8 @@ function createPaymentLinksRouter(deps = {}) {
   const createSessionFn = deps.createSessionFn || createNexusPaymentSession;
   const sendWhatsappFn = deps.sendWhatsappFn || sendCuotaPendienteWhatsapp;
   const sendPagoRecibidoWhatsappFn = deps.sendPagoRecibidoWhatsappFn || sendPagoRecibidoWhatsapp;
+  const sendCuotaPendienteEmailFn = deps.sendCuotaPendienteEmailFn || sendCuotaPendienteEmail;
+  const sendPagoRecibidoEmailFn = deps.sendPagoRecibidoEmailFn || sendPagoRecibidoEmail;
   const activateReceiptFn = deps.activateReceiptFn || resolveIngresoCajaAfterPayment;
   const resolveFlowContextFn = deps.resolveFlowContextFn || resolveCheckoutFlowContext;
   const fetchVisibilityFn = deps.fetchVisibilityFn || fetchCanalVisibility;
@@ -305,6 +314,62 @@ function createPaymentLinksRouter(deps = {}) {
     const explicit = String(body?.whatsappPhone ?? '').trim();
     if (explicit) return explicit;
     return resolveInsuredPhoneFromState(state, flow);
+  }
+
+  function resolveTargetEmail(body, state, flow) {
+    if (body?.customerEmail !== undefined) {
+      return String(body.customerEmail ?? '').trim();
+    }
+    return resolveInsuredEmailFromState(state, flow);
+  }
+
+  async function dispatchPendingLinkNotifications({
+    toPhone,
+    toEmail,
+    insuredName,
+    policy,
+    planName,
+    checkoutInfo,
+    dueDate,
+    checkoutUrl,
+  }) {
+    const safeWhatsapp = Promise.resolve()
+      .then(() => sendWhatsappFn({
+        toPhone,
+        insuredName,
+        cnpoliza: policy.cnpoliza,
+        amountUsd: checkoutInfo.totalUsd,
+        dueDate,
+        checkoutUrl,
+      }))
+      .catch((err) => ({
+        sent: false,
+        to: normalizeWhatsappPhone(toPhone) || null,
+        error: err?.message || 'Error enviando WhatsApp de cuota pendiente.',
+      }));
+
+    const safeEmail = Promise.resolve()
+      .then(() => sendCuotaPendienteEmailFn({
+        toEmail,
+        insuredName,
+        cnpoliza: policy.cnpoliza,
+        cnrecibo: policy.cnrecibo || '',
+        planName,
+        subtitle: checkoutInfo.subtitle,
+        fraccionado: checkoutInfo.fraccionado,
+        amountUsd: checkoutInfo.totalUsd,
+        amountVes: checkoutInfo.totalVes,
+        dueDate,
+        checkoutUrl,
+      }))
+      .catch((err) => ({
+        sent: false,
+        to: normalizeEmail(toEmail) || null,
+        error: err?.message || 'Error enviando correo de cuota pendiente.',
+      }));
+
+    const [whatsapp, email] = await Promise.all([safeWhatsapp, safeEmail]);
+    return { whatsapp, email };
   }
 
   async function verifyPermission(req, state) {
@@ -376,6 +441,14 @@ function createPaymentLinksRouter(deps = {}) {
         message: 'El número de teléfono para WhatsApp no es válido (ej. 04241234567 o 584241234567).',
       });
     }
+    const targetEmail = resolveTargetEmail(body, state, flow);
+    if (body.customerEmail !== undefined && String(body.customerEmail).trim() !== '' && !normalizeEmail(targetEmail)) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_EMAIL',
+        message: 'El correo electrónico ingresado no es válido.',
+      });
+    }
 
     // Idempotencia por sesión: si ya emitió en esta sesión, solo regenera un link SSO fresco.
     if (sessionId) {
@@ -386,6 +459,7 @@ function createPaymentLinksRouter(deps = {}) {
           const insuredName = resolveInsuredNameFromState(state, flow);
           const dueDate = resolveEmissionDueDate(cached.policy, state);
           const notifyUrl = resolveNotifyUrlFn();
+          const planName = state.selectedPlan?.name || body.plan || cached.policy.metadata?.planName || '';
           const { empresaId, moduloGroupId } = await resolveFlowContextFn({ req, state, sessionId });
           const allowedPayers = await resolveAllowedPayersFn({
             empresaId,
@@ -403,16 +477,19 @@ function createPaymentLinksRouter(deps = {}) {
             allowedPayers,
             notifyUrl,
             whatsappPhone: targetPhone,
+            customerEmail: targetEmail,
             insuredName,
           });
           const session = await createSessionFn(checkoutBody, {
             publicOriginHint: resolvePublicOriginHint(req),
           });
-          const whatsapp = await sendWhatsappFn({
+          const { whatsapp, email } = await dispatchPendingLinkNotifications({
             toPhone: targetPhone,
+            toEmail: targetEmail,
             insuredName,
-            cnpoliza: cached.policy.cnpoliza,
-            amountUsd: checkoutInfo.totalUsd,
+            policy: cached.policy,
+            planName,
+            checkoutInfo,
             dueDate,
             checkoutUrl: session.redirect_url,
           });
@@ -424,6 +501,7 @@ function createPaymentLinksRouter(deps = {}) {
             paymentUrl: session.redirect_url,
             expiresInSeconds: 3600,
             whatsapp,
+            email,
           });
         } catch (linkErr) {
           return res.status(200).json({
@@ -499,6 +577,7 @@ function createPaymentLinksRouter(deps = {}) {
         const insuredName = resolveInsuredNameFromState(state, flow);
         const dueDate = resolveEmissionDueDate(policy, state);
         const notifyUrl = resolveNotifyUrlFn();
+        const planName = state.selectedPlan?.name || body.plan || policy.metadata?.planName || '';
         const checkoutBody = buildCheckoutLinkRequest({
           empresaId: flowCtx.empresaId,
           moduloGroupId: flowCtx.moduloGroupId,
@@ -510,16 +589,19 @@ function createPaymentLinksRouter(deps = {}) {
           allowedPayers,
           notifyUrl,
           whatsappPhone: targetPhone,
+          customerEmail: targetEmail,
           insuredName,
         });
         const session = await createSessionFn(checkoutBody, {
           publicOriginHint: resolvePublicOriginHint(req),
         });
-        const whatsapp = await sendWhatsappFn({
+        const { whatsapp, email } = await dispatchPendingLinkNotifications({
           toPhone: targetPhone,
+          toEmail: targetEmail,
           insuredName,
-          cnpoliza: policy.cnpoliza,
-          amountUsd: checkoutInfo.totalUsd,
+          policy,
+          planName,
+          checkoutInfo,
           dueDate,
           checkoutUrl: session.redirect_url,
         });
@@ -531,6 +613,7 @@ function createPaymentLinksRouter(deps = {}) {
           paymentUrl: session.redirect_url,
           expiresInSeconds: 3600,
           whatsapp,
+          email,
         });
       } catch (linkErr) {
         return res.status(201).json({
@@ -585,6 +668,14 @@ function createPaymentLinksRouter(deps = {}) {
           message: 'El número de teléfono para WhatsApp no es válido (ej. 04241234567 o 584241234567).',
         });
       }
+      const targetEmail = resolveTargetEmail(body, state, flow);
+      if (body.customerEmail !== undefined && String(body.customerEmail).trim() !== '' && !normalizeEmail(targetEmail)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_EMAIL',
+          message: 'El correo electrónico ingresado no es válido.',
+        });
+      }
       const frecuencia = resolveFrecuenciaForFlow(flow, body, state);
       const mergedQuote = {
         ...(state.quote || {}),
@@ -603,6 +694,7 @@ function createPaymentLinksRouter(deps = {}) {
       const insuredName = resolveInsuredNameFromState(state, flow);
       const dueDate = resolveEmissionDueDate(policy, state);
       const notifyUrl = resolveNotifyUrlFn();
+      const planName = state.selectedPlan?.name || body.plan || policy.metadata?.planName || '';
       const { empresaId, moduloGroupId } = await resolveFlowContextFn({ req, state, sessionId });
       const allowedPayers = await resolveAllowedPayersFn({
         empresaId,
@@ -620,16 +712,19 @@ function createPaymentLinksRouter(deps = {}) {
         allowedPayers,
         notifyUrl,
         whatsappPhone: targetPhone,
+        customerEmail: targetEmail,
         insuredName,
       });
       const session = await createSessionFn(checkoutBody, {
         publicOriginHint: resolvePublicOriginHint(req),
       });
-      const whatsapp = await sendWhatsappFn({
+      const { whatsapp, email } = await dispatchPendingLinkNotifications({
         toPhone: targetPhone,
+        toEmail: targetEmail,
         insuredName,
-        cnpoliza: policy.cnpoliza,
-        amountUsd: checkoutInfo.totalUsd,
+        policy,
+        planName,
+        checkoutInfo,
         dueDate,
         checkoutUrl: session.redirect_url,
       });
@@ -641,6 +736,7 @@ function createPaymentLinksRouter(deps = {}) {
         paymentUrl: session.redirect_url,
         expiresInSeconds: 3600,
         whatsapp,
+        email,
       });
     } catch (err) {
       const status = err.httpStatus || err.status || 502;
@@ -764,6 +860,7 @@ function createPaymentLinksRouter(deps = {}) {
         || null;
       const urlpoliza = String(p.urlpoliza || body.urlpoliza || '').trim();
       const toPhone = String(p.whatsappPhone || body.whatsappPhone || pay.sourcePhone || '').trim();
+      const toEmail = String(p.customerEmail || body.customerEmail || chk?.payer?.email || '').trim();
       const insuredName = String(
         p.insuredName || body.insuredName || chk?.payer?.name || 'Cliente',
       ).trim() || 'Cliente';
@@ -774,27 +871,46 @@ function createPaymentLinksRouter(deps = {}) {
           : (pay.amount && Number(chk?.exchangeRate) > 0
             ? round2(Number(pay.amount) / Number(chk.exchangeRate))
             : 0));
+      const amountVes = Number(pay.amount ?? chk?.totalVes ?? 0);
+      const reference = String(pay.reference || pay.transactionId || pay.xreferencia || '').trim();
       const paidDate = pay.paidOn || pay.fpago || pay.verifiedOn || new Date();
 
-      let whatsapp;
-      try {
-        whatsapp = await sendPagoRecibidoWhatsappFn({
-          toPhone,
-          insuredName,
-          cnrecibo: cleanRecibo,
-          cnpoliza: cleanPoliza,
-          amountUsd,
-          paidDate,
-          urlpoliza,
-          urlIngresoCaja: url_ingreso_caja || '',
-        });
-      } catch (waErr) {
-        whatsapp = {
-          sent: false,
-          to: normalizeWhatsappPhone(toPhone) || null,
-          error: waErr?.message || 'Error enviando WhatsApp de pago recibido.',
-        };
-      }
+      const [whatsapp, email] = await Promise.all([
+        Promise.resolve()
+          .then(() => sendPagoRecibidoWhatsappFn({
+            toPhone,
+            insuredName,
+            cnrecibo: cleanRecibo,
+            cnpoliza: cleanPoliza,
+            amountUsd,
+            paidDate,
+            urlpoliza,
+            urlIngresoCaja: url_ingreso_caja || '',
+          }))
+          .catch((waErr) => ({
+            sent: false,
+            to: normalizeWhatsappPhone(toPhone) || null,
+            error: waErr?.message || 'Error enviando WhatsApp de pago recibido.',
+          })),
+        Promise.resolve()
+          .then(() => sendPagoRecibidoEmailFn({
+            toEmail,
+            insuredName,
+            cnrecibo: cleanRecibo,
+            cnpoliza: cleanPoliza,
+            amountUsd,
+            amountVes,
+            paidDate,
+            reference,
+            urlpoliza,
+            urlIngresoCaja: url_ingreso_caja || '',
+          }))
+          .catch((mailErr) => ({
+            sent: false,
+            to: normalizeEmail(toEmail) || null,
+            error: mailErr?.message || 'Error enviando correo de pago recibido.',
+          })),
+      ]);
 
       const okBody = {
         success: true,
@@ -805,6 +921,7 @@ function createPaymentLinksRouter(deps = {}) {
         url_ingreso_caja,
         collection: metadata.collection || null,
         whatsapp,
+        email,
       };
       _pruneNotifyCache();
       _notifiedReceipts.set(cleanRecibo, { createdAt: Date.now(), body: okBody });

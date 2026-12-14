@@ -4,6 +4,7 @@
  */
 const axios = require('axios');
 const { fetchProductConfig } = require('./nexusProductConfig');
+const { normalizeEmail, resolveInsuredEmailFromState } = require('./sendgridMailService');
 
 const CUOTAS_GENERAL = { A: 1, S: 2, T: 4, C: 3, M: 12, E: 1, D: 1, B: 1 };
 const CUOTAS_PERSONAS = { A: 1, S: 2, T: 4, M: 12 };
@@ -273,6 +274,7 @@ function buildCheckoutPayload({
   allowedPayers = null,
   notifyUrl,
   whatsappPhone,
+  customerEmail,
   insuredName,
 }) {
   const m = meta && typeof meta === 'object' ? meta : {};
@@ -290,6 +292,9 @@ function buildCheckoutPayload({
     : resolveDeferredNotifyUrl();
   const normalizedPhone = normalizeWhatsappPhone(
     whatsappPhone || resolveInsuredPhoneFromState(state, flow),
+  );
+  const normalizedEmail = normalizeEmail(
+    customerEmail || resolveInsuredEmailFromState(state, flow),
   );
   const resolvedInsuredName =
     String(insuredName || resolveInsuredNameFromState(state, flow) || 'Cliente').trim() || 'Cliente';
@@ -354,6 +359,7 @@ function buildCheckoutPayload({
       exelixiCatalog: Boolean(policy?.metadata?.exelixiCatalog),
       ...(resolvedNotifyUrl ? { notifyUrl: resolvedNotifyUrl } : {}),
       ...(normalizedPhone ? { whatsappPhone: normalizedPhone } : {}),
+      ...(normalizedEmail ? { customerEmail: normalizedEmail } : {}),
       insuredName: resolvedInsuredName,
       ...(checkoutInfo?.totalUsd != null ? { amountUsd: checkoutInfo.totalUsd } : {}),
       ...(Array.isArray(allowedPayers) && allowedPayers.length > 0 ? { allowedPayers } : {}),
@@ -450,6 +456,7 @@ function buildCheckoutLinkRequest({
   allowedPayers = null,
   notifyUrl,
   whatsappPhone,
+  customerEmail,
   insuredName,
 }) {
   const built = buildCheckoutPayload({
@@ -461,6 +468,7 @@ function buildCheckoutLinkRequest({
     allowedPayers,
     notifyUrl,
     whatsappPhone,
+    customerEmail,
     insuredName,
   });
   return {
@@ -483,6 +491,7 @@ function buildSsoDelegateRequest({
   allowedPayers = null,
   notifyUrl,
   whatsappPhone,
+  customerEmail,
   insuredName,
 }) {
   const built = buildCheckoutPayload({
@@ -494,6 +503,7 @@ function buildSsoDelegateRequest({
     allowedPayers,
     notifyUrl,
     whatsappPhone,
+    customerEmail,
     insuredName,
   });
   return {
