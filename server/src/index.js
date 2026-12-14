@@ -75,6 +75,8 @@ app.use('/api/scoring', nexusAuth, scoringSubmissionRoutes);
 app.use('/api/exelixi', nexusAuth, exelixiRoutes);
 // Emitir RCV desde cotización de SysIP (cotizacionID en la metadata del token).
 app.use('/api/rcv-cotizacion', nexusAuth, rcvCotizacionRoutes);
+// Callback diferido de pagos diferidos (puede llegar con JWT del submódulo Pagos o secreto interno)
+app.post('/api/payment-links/notify', paymentLinksRoutes.deferredNotifyAuth, paymentLinksRoutes.handleDeferredNotify);
 // Emisión pendiente + generación de enlace de pago diferido
 app.use('/api/payment-links', nexusAuth, paymentLinksRoutes);
 // Cotizaciones y emisiones La Mundial. emitGuard solo toma POST /policies/emit del flujo de cotización;
