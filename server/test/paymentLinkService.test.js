@@ -14,7 +14,15 @@ const {
   createNexusPaymentSession,
   normalizeWhatsappPhone,
   resolveInsuredPhoneFromState,
+  resolveInsuredNameFromState,
+  formatUsdForWhatsapp,
+  formatDateDMY,
+  extractCheckoutUrlSuffix,
+  extractPolizaPdfSuffix,
+  extractIngresoCajaSuffix,
   extractNexusTokenFromCheckoutUrl,
+  sendCuotaPendienteWhatsapp,
+  sendPagoRecibidoWhatsapp,
   sendPaymentLinkWhatsapp,
 } = require('../src/services/paymentLinkService');
 const { createPaymentLinksRouter } = require('../src/routes/paymentLinks');
@@ -180,6 +188,7 @@ test('buildCheckoutLinkRequest and createNexusPaymentSession call POST /api/flow
     },
     checkoutInfo,
     allowedPayers: [{ role: 'Tomador y titular', documentType: 'V', documentNumber: '12345678' }],
+    notifyUrl: 'http://127.0.0.1:4004/api/payment-links/notify',
   });
 
   assert.equal(body.empresaId, 5);
@@ -187,6 +196,11 @@ test('buildCheckoutLinkRequest and createNexusPaymentSession call POST /api/flow
   assert.deepEqual(body.rules.methods, ['mobile', 'otp']);
   assert.equal(body.rules.fraccionado, true);
   assert.equal(body.rules.onSuccess.mode, 'none');
+  assert.equal(body.rules.onSuccess.webhookUrl, 'http://127.0.0.1:4004/api/payment-links/notify');
+  assert.equal(body.payload.notifyUrl, 'http://127.0.0.1:4004/api/payment-links/notify');
+  assert.equal(body.payload.whatsappPhone, '584141234567');
+  assert.equal(body.payload.insuredName, 'Ana Perez');
+  assert.equal(body.payload.amountUsd, checkoutInfo.totalUsd);
   assert.equal(body.payload.deferredPolicyCheckout, true);
   assert.equal(body.payload.product, 'funerario');
   assert.equal(body.payload.cnpoliza, '1-101-88');
@@ -274,8 +288,8 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     fetchVisibilityFn: async () => null,
     resolveAllowedPayersFn: async () => null,
     resolveFlowContextFn: async () => ({ empresaId: 5, moduloGroupId: 13 }),
-    sendWhatsappFn: async ({ toPhone, checkoutUrl }) => {
-      whatsappCalls.push({ toPhone, checkoutUrl });
+    sendWhatsappFn: async ({ toPhone, insuredName, cnpoliza, amountUsd, dueDate, checkoutUrl }) => {
+      whatsappCalls.push({ toPhone, insuredName, cnpoliza, amountUsd, dueDate, checkoutUrl });
       const normalized = normalizeWhatsappPhone(toPhone);
       return normalized
         ? { sent: true, to: normalized }
@@ -386,18 +400,34 @@ test('POST /api/payment-links/emit checks permissions, caches sessionId and /reg
     assert.match(d3.paymentUrl, /sid=3/);
     assert.deepEqual(d3.whatsapp, { sent: true, to: '584149998877' });
     assert.equal(whatsappCalls.length, 3);
+    assert.equal(whatsappCalls[0].insuredName, 'Luis Diaz');
+    assert.equal(whatsappCalls[0].cnpoliza, '1-101-900');
+    assert.equal(whatsappCalls[0].amountUsd, 10);
+    assert.match(whatsappCalls[0].dueDate, /^\d{2}\/\d{2}\/\d{4}$/);
     assert.equal(emitCalls, 1);
   } finally {
     await authSrv.close();
   }
 });
 
-test('normalizeWhatsappPhone, extractNexusTokenFromCheckoutUrl and sendPaymentLinkWhatsapp work as specified', async () => {
+test('Meta WhatsApp templates poliza_cuota_pendiente_qa and pago_recibido_poliza_qa format body and URL suffixes correctly', async () => {
   assert.equal(normalizeWhatsappPhone('0424-1234567'), '584241234567');
   assert.equal(normalizeWhatsappPhone('+58 0424 123 4567'), '584241234567');
   assert.equal(normalizeWhatsappPhone('4241234567'), '584241234567');
   assert.equal(normalizeWhatsappPhone('584241234567'), '584241234567');
   assert.equal(normalizeWhatsappPhone('12345'), '');
+  assert.equal(formatUsdForWhatsapp(25.5), '25,50');
+  assert.equal(formatDateDMY('2026-12-15T10:30:00.000Z'), '15/12/2026');
+  assert.equal(formatDateDMY('15/12/2026'), '15/12/2026');
+
+  assert.equal(
+    resolveInsuredNameFromState({
+      sameInsured: false,
+      tomador: { nombre: 'Pedro', apellido: 'Gomez' },
+      asegurado: { nombre: 'Maria', apellido: 'Perez' },
+    }, 'rcv'),
+    'Maria Perez',
+  );
 
   assert.equal(
     resolveInsuredPhoneFromState({
@@ -425,37 +455,294 @@ test('normalizeWhatsappPhone, extractNexusTokenFromCheckoutUrl and sendPaymentLi
     extractNexusTokenFromCheckoutUrl(sampleCheckoutUrl),
     'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig',
   );
+  assert.equal(
+    extractCheckoutUrlSuffix(sampleCheckoutUrl),
+    '?nexus_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig&sid=3198&fk=LKcjXgJQJ2&wizardStep=5',
+  );
+  assert.equal(
+    extractPolizaPdfSuffix('https://qaapi.lamundialdeseguros.com/sis2000/poliza/C-6-1697/2026/10/'),
+    'C-6-1697/2026/10/',
+  );
+  assert.equal(
+    extractIngresoCajaSuffix('https://qaapi.lamundialdeseguros.com/sis2000/ingreso_caja/25251/'),
+    '25251/',
+  );
 
   const prevUrl = process.env.URL_RAYMUNDO;
   const prevTok = process.env.TOKEN_RAYMUNDO;
   try {
-    process.env.URL_RAYMUNDO = 'https://produccion-n8n.oybew6.easypanel.host/webhook/';
-    process.env.TOKEN_RAYMUNDO = 'raymundo-test-token';
+    process.env.URL_RAYMUNDO = 'https://graph.facebook.com/v26.0/1197253286807352/messages';
+    process.env.TOKEN_RAYMUNDO = 'meta-bearer-test-token';
 
-    let sent = null;
-    const res = await sendPaymentLinkWhatsapp({
-      toPhone: '0424-1234567',
+    const sentCalls = [];
+    const mockHttp = {
+      async post(url, body, config) {
+        sentCalls.push({ url, body, headers: config.headers });
+        return { status: 200, data: { messages: [{ id: 'wamid.test.1' }] } };
+      },
+    };
+
+    const res1 = await sendCuotaPendienteWhatsapp({
+      toPhone: '0414-1234567',
+      insuredName: 'María Pérez',
+      cnpoliza: 'C-8-00000',
+      amountUsd: 25.5,
+      dueDate: '2026-12-15',
       checkoutUrl: sampleCheckoutUrl,
-      httpClient: {
-        async post(url, body, config) {
-          sent = { url, body, headers: config.headers };
-          return { status: 200, data: { ok: true } };
-        },
+      httpClient: mockHttp,
+    });
+    assert.equal(res1.sent, true);
+    assert.equal(res1.to, '584141234567');
+    assert.equal(res1.messageId, 'wamid.test.1');
+    assert.equal(sentCalls[0].url, 'https://graph.facebook.com/v26.0/1197253286807352/messages');
+    assert.equal(sentCalls[0].headers.Authorization, 'Bearer meta-bearer-test-token');
+    assert.deepEqual(sentCalls[0].body, {
+      messaging_product: 'whatsapp',
+      to: '584141234567',
+      type: 'template',
+      template: {
+        name: 'poliza_cuota_pendiente_qa',
+        language: { code: 'es' },
+        components: [
+          {
+            type: 'body',
+            parameters: [
+              { type: 'text', text: 'María Pérez' },
+              { type: 'text', text: 'C-8-00000' },
+              { type: 'text', text: '25,50' },
+              { type: 'text', text: '15/12/2026' },
+            ],
+          },
+          {
+            type: 'button',
+            sub_type: 'url',
+            index: '0',
+            parameters: [
+              {
+                type: 'text',
+                text: '?nexus_token=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig&sid=3198&fk=LKcjXgJQJ2&wizardStep=5',
+              },
+            ],
+          },
+        ],
       },
     });
 
-    assert.deepEqual(res, { sent: true, to: '584241234567' });
-    assert.equal(
-      sent.url,
-      'https://produccion-n8n.oybew6.easypanel.host/webhook/lamundial-poliza-pendiente-pago',
-    );
-    assert.equal(sent.headers['x-webhook-token'], 'raymundo-test-token');
-    assert.deepEqual(sent.body, {
-      to: '584241234567',
-      nexus_token: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig',
+    // Alias retrocompatible
+    assert.equal(sendPaymentLinkWhatsapp, sendCuotaPendienteWhatsapp);
+
+    const res2 = await sendPagoRecibidoWhatsapp({
+      toPhone: '0414-1234567',
+      insuredName: 'María Pérez',
+      cnrecibo: 'LM-987654',
+      cnpoliza: 'C-8-00000',
+      amountUsd: 25.5,
+      paidDate: '2026-12-15',
+      urlpoliza: 'https://qaapi.lamundialdeseguros.com/sis2000/poliza/C-6-1697/2026/10/',
+      urlIngresoCaja: 'https://qaapi.lamundialdeseguros.com/sis2000/ingreso_caja/25251/',
+      httpClient: mockHttp,
+    });
+    assert.equal(res2.sent, true);
+    assert.deepEqual(sentCalls[1].body, {
+      messaging_product: 'whatsapp',
+      to: '584141234567',
+      type: 'template',
+      template: {
+        name: 'pago_recibido_poliza_qa',
+        language: { code: 'es' },
+        components: [
+          {
+            type: 'body',
+            parameters: [
+              { type: 'text', text: 'María Pérez' },
+              { type: 'text', text: 'LM-987654' },
+              { type: 'text', text: 'C-8-00000' },
+              { type: 'text', text: '25,50' },
+              { type: 'text', text: '15/12/2026' },
+            ],
+          },
+          {
+            type: 'button',
+            sub_type: 'url',
+            index: '0',
+            parameters: [{ type: 'text', text: 'C-6-1697/2026/10/' }],
+          },
+          {
+            type: 'button',
+            sub_type: 'url',
+            index: '1',
+            parameters: [{ type: 'text', text: '25251/' }],
+          },
+        ],
+      },
     });
   } finally {
     if (prevUrl === undefined) delete process.env.URL_RAYMUNDO; else process.env.URL_RAYMUNDO = prevUrl;
     if (prevTok === undefined) delete process.env.TOKEN_RAYMUNDO; else process.env.TOKEN_RAYMUNDO = prevTok;
+  }
+});
+
+test('POST /api/payment-links/notify activates receipt in Sis2000, sends Meta WhatsApp and enforces idempotency', async () => {
+  let activateCalls = 0;
+  const waCalls = [];
+  let failWhatsapp = false;
+  let simulateCollectionError = false;
+
+  const router = createPaymentLinksRouter({
+    activateReceiptFn: async (_state, { cnrecibo, metadata }) => {
+      activateCalls += 1;
+      if (simulateCollectionError) {
+        metadata.collectionError = 'Error Sis2000';
+        return undefined;
+      }
+      metadata.collection = { ingresoCaja: `https://qaapi.lamundialdeseguros.com/sis2000/ingreso_caja/25251/` };
+      return `https://qaapi.lamundialdeseguros.com/sis2000/ingreso_caja/25251/`;
+    },
+    sendPagoRecibidoWhatsappFn: async (args) => {
+      waCalls.push(args);
+      if (failWhatsapp) throw new Error('Meta unavailable');
+      return { sent: true, to: '584141234567' };
+    },
+  });
+
+  const srv = await startTestServer(router, {});
+  try {
+    // 1. paymentVerified: false -> 200 ignored without activating
+    let r = await fetch(`${srv.baseUrl}/api/payment-links/notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'error', paymentVerified: false, payload: { cnrecibo: 'REC-1' } }),
+    });
+    assert.equal(r.status, 200);
+    let body = await r.json();
+    assert.equal(body.activated, false);
+    assert.equal(body.ignored, true);
+    assert.equal(activateCalls, 0);
+
+    // 2. collectionError -> 502 without sending WhatsApp
+    simulateCollectionError = true;
+    r = await fetch(`${srv.baseUrl}/api/payment-links/notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status: 'ok',
+        paymentVerified: true,
+        payment: { method: 'otp', transactionId: 'tx-1', amount: 1275, paidOn: '2026-12-15' },
+        payload: { cnpoliza: 'C-8-00000', cnrecibo: 'REC-ERR' },
+      }),
+    });
+    assert.equal(r.status, 502);
+    assert.equal((await r.json()).code, 'COLLECTION_ACTIVATE_ERROR');
+    assert.equal(waCalls.length, 0);
+    simulateCollectionError = false;
+
+    // 3. Valid notification -> activates + sends Meta WhatsApp + returns url_ingreso_caja
+    const validBody = {
+      status: 'ok',
+      paymentVerified: true,
+      payment: { method: 'otp', transactionId: 'tx-ok', amount: 1275, paidOn: '2026-12-15' },
+      checkout: { totalUsd: 25.5, totalVes: 1275, exchangeRate: 50 },
+      payload: {
+        cnpoliza: 'C-6-1697',
+        cnrecibo: 'REC-25251',
+        urlpoliza: 'https://qaapi.lamundialdeseguros.com/sis2000/poliza/C-6-1697/2026/10/',
+        whatsappPhone: '584141234567',
+        insuredName: 'María Pérez',
+        amountUsd: 25.5,
+      },
+    };
+    r = await fetch(`${srv.baseUrl}/api/payment-links/notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(validBody),
+    });
+    assert.equal(r.status, 200);
+    body = await r.json();
+    assert.equal(body.success, true);
+    assert.equal(body.activated, true);
+    assert.equal(body.url_ingreso_caja, 'https://qaapi.lamundialdeseguros.com/sis2000/ingreso_caja/25251/');
+    assert.deepEqual(body.whatsapp, { sent: true, to: '584141234567' });
+    assert.equal(waCalls.length, 1);
+    assert.equal(waCalls[0].cnrecibo, 'REC-25251');
+    assert.equal(waCalls[0].cnpoliza, 'C-6-1697');
+
+    // 4. Duplicate notification -> idempotent: true without double activation/WhatsApp
+    r = await fetch(`${srv.baseUrl}/api/payment-links/notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(validBody),
+    });
+    assert.equal(r.status, 200);
+    body = await r.json();
+    assert.equal(body.idempotent, true);
+    assert.equal(activateCalls, 2);
+    assert.equal(waCalls.length, 1);
+
+    // 5. WhatsApp error does not fail 200 activation
+    failWhatsapp = true;
+    r = await fetch(`${srv.baseUrl}/api/payment-links/notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...validBody,
+        payload: { ...validBody.payload, cnrecibo: 'REC-WA-FAIL' },
+      }),
+    });
+    assert.equal(r.status, 200);
+    body = await r.json();
+    assert.equal(body.activated, true);
+    assert.equal(body.whatsapp.sent, false);
+  } finally {
+    await srv.close();
+  }
+});
+
+test('deferredNotifyAuth accepts Pagos tenant JWT and shared secret when NEXUS_AUTH_ENABLED=true', () => {
+  const jwt = require('jsonwebtoken');
+  const { deferredNotifyAuth } = require('../src/routes/paymentLinks');
+
+  const prevEnabled = process.env.NEXUS_AUTH_ENABLED;
+  const prevSecret = process.env.TENANT_TOKEN_SECRET;
+  const prevDeferredSecret = process.env.DEFERRED_NOTIFY_SECRET;
+  try {
+    process.env.NEXUS_AUTH_ENABLED = 'true';
+    process.env.TENANT_TOKEN_SECRET = 'test-tenant-secret-123';
+    process.env.DEFERRED_NOTIFY_SECRET = 'shared-deferred-secret';
+
+    const pagosToken = jwt.sign(
+      { type: 'tenant_access', empresaId: 12, submoduloId: 40, metadata: {} },
+      'test-tenant-secret-123',
+    );
+
+    const runAuth = (headers, remoteAddress = '10.0.0.5') => new Promise((resolve) => {
+      const req = { headers, socket: { remoteAddress } };
+      const res = {
+        statusCode: 200,
+        body: null,
+        status(code) { this.statusCode = code; return this; },
+        json(payload) { this.body = payload; resolve({ nextCalled: false, req, res: this }); return this; },
+      };
+      deferredNotifyAuth(req, res, () => resolve({ nextCalled: true, req, res }));
+    });
+
+    return Promise.all([
+      runAuth({ authorization: `Bearer ${pagosToken}` }).then((r) => {
+        assert.equal(r.nextCalled, true);
+        assert.equal(r.req.empresa.id, 12);
+        assert.equal(r.req.submoduloId, 40);
+      }),
+      runAuth({ 'x-deferred-notify-secret': 'shared-deferred-secret' }).then((r) => {
+        assert.equal(r.nextCalled, true);
+      }),
+      runAuth({}).then((r) => {
+        assert.equal(r.nextCalled, false);
+        assert.equal(r.res.statusCode, 401);
+        assert.equal(r.res.body.code, 'DEFERRED_NOTIFY_UNAUTHORIZED');
+      }),
+    ]);
+  } finally {
+    if (prevEnabled === undefined) delete process.env.NEXUS_AUTH_ENABLED; else process.env.NEXUS_AUTH_ENABLED = prevEnabled;
+    if (prevSecret === undefined) delete process.env.TENANT_TOKEN_SECRET; else process.env.TENANT_TOKEN_SECRET = prevSecret;
+    if (prevDeferredSecret === undefined) delete process.env.DEFERRED_NOTIFY_SECRET; else process.env.DEFERRED_NOTIFY_SECRET = prevDeferredSecret;
   }
 });

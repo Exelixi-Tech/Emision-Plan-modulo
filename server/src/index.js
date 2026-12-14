@@ -78,6 +78,8 @@ app.use('/api/patrimonial', nexusAuth, patrimonialRoutes);
 app.use('/api/patrimonial', nexusAuth, patrimonialSubmissionRoutes);
 // Emisión genérica Exélixi (product-builder → nest-api product-emission)
 app.use('/api/exelixi', nexusAuth, exelixiRoutes);
+// Callback diferido de pagos diferidos (puede llegar con JWT del submódulo Pagos o secreto interno)
+app.post('/api/payment-links/notify', paymentLinksRoutes.deferredNotifyAuth, paymentLinksRoutes.handleDeferredNotify);
 // Emisión pendiente + generación de enlace de pago diferido
 app.use('/api/payment-links', nexusAuth, paymentLinksRoutes);
 // Cotizaciones y emisiones La Mundial
