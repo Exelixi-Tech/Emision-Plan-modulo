@@ -12,6 +12,7 @@
  * Nunca se usan claves planas *_beneficiario (son del beneficiario preferencial de RCV).
  */
 
+const BF_MAX_NIVELES = 3;
 const BF_ERROR_CODES = ['BENEFICIARIO_FINAL_REQUERIDO', 'BENEFICIARIO_FINAL_INVALIDO'];
 
 function isBeneficiarioFinalCode(code) {
@@ -28,7 +29,7 @@ function str(v) {
  * Normaliza un bloque BF (acepta claves del contrato o las del wizard: tipoDoc, identificacion,
  * fechaNac, estadoCivil, segundoNombre, segundoApellido). Devuelve undefined si viene vacío.
  */
-function normalizeBeneficiarioFinal(raw) {
+function normalizeBeneficiarioFinal(raw, nivel = 1) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const tipo = str(raw.tipo_cedula ?? raw.tipoDoc ?? raw.tipo)?.toUpperCase();
   const rif = str(raw.rif ?? raw.identificacion ?? raw.cedula)?.replace(/\D/g, '');
@@ -39,7 +40,12 @@ function normalizeBeneficiarioFinal(raw) {
   const fnac = str(raw.fnac ?? raw.fechaNac);
   const sexo = str(raw.sexo)?.toUpperCase();
   const estadoCivil = str(raw.estado_civil ?? raw.estadoCivil)?.toUpperCase();
-  const reemplazar = raw.reemplazar === true || raw.reemplazar === 'true'; // el Formulario lo manda solo si el J ya tenía BF y cambió
+  // reemplazar solo viaja en el nivel 1 (el Formulario lo manda si el J ya tenía BF y cambió)
+  const reemplazar = nivel === 1 && (raw.reemplazar === true || raw.reemplazar === 'true');
+  // Cadena J→J→V: beneficiario_final anidado (hasta 3 niveles bajo el tomador). Solo se reenvía; nest-api valida.
+  const anidado = nivel < BF_MAX_NIVELES
+    ? normalizeBeneficiarioFinal(raw.beneficiario_final ?? raw.beneficiarioFinal, nivel + 1)
+    : undefined;
   if (!tipo && !rif && !nombre && !apellido) return undefined; // bloque vacío: no se envía
   return {
     ...(tipo ? { tipo_cedula: tipo } : {}),
@@ -52,6 +58,7 @@ function normalizeBeneficiarioFinal(raw) {
     ...(sexo ? { sexo } : {}),
     ...(estadoCivil ? { estado_civil: estadoCivil } : {}),
     ...(reemplazar ? { reemplazar: true } : {}),
+    ...(anidado ? { beneficiario_final: anidado } : {}),
   };
 }
 

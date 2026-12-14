@@ -104,3 +104,34 @@ test('normalize: conserva reemplazar:true y lo omite si es false/ausente', () =>
   const m = bf.resolveBeneficiarioFinalTitular({ beneficiario_final_titular: { ...BF, reemplazar: true } });
   assert.equal(m.reemplazar, true);
 });
+
+test('normalize: cadena J→J→V anidada llega intacta, reemplazar solo en el nivel 1 y tope de 3 niveles', () => {
+  const cadena = {
+    tipo_cedula: 'J', rif: 'J-500100200', nombre: 'HOLDING, C.A.', reemplazar: true,
+    beneficiario_final: {
+      tipo_cedula: 'J', rif: '500100300', nombre: 'FILIAL, C.A.', reemplazar: true,
+      beneficiario_final: { tipo_cedula: 'V', rif: '12345678', nombre: 'Juan', apellido: 'Perez', sexo: 'M' },
+    },
+  };
+  assert.deepEqual(bf.normalizeBeneficiarioFinal(cadena), {
+    tipo_cedula: 'J', rif: '500100200', nombre: 'HOLDING, C.A.', reemplazar: true,
+    beneficiario_final: {
+      tipo_cedula: 'J', rif: '500100300', nombre: 'FILIAL, C.A.',
+      beneficiario_final: { tipo_cedula: 'V', rif: '12345678', nombre: 'Juan', apellido: 'Perez', sexo: 'M' },
+    },
+  });
+  const largo = { tipo_cedula: 'J', rif: '1', nombre: 'A', beneficiario_final: { tipo_cedula: 'J', rif: '2', nombre: 'B', beneficiario_final: { tipo_cedula: 'J', rif: '3', nombre: 'C', beneficiario_final: { tipo_cedula: 'V', rif: '4', nombre: 'D' } } } };
+  const out = bf.normalizeBeneficiarioFinal(largo);
+  assert.equal(out.beneficiario_final.beneficiario_final.rif, '3');
+  assert.equal(out.beneficiario_final.beneficiario_final.beneficiario_final, undefined);
+});
+
+test('RCV: el beneficiario_final anidado llega al body de nest-api', () => {
+  const anid = { tipo_cedula: 'J', rif: '500100200', nombre: 'HOLDING, C.A.', reemplazar: true, beneficiario_final: BF };
+  const state = {
+    tomador: tomadorJ, beneficiario_final: anid,
+    vehicle: { placa: 'AB123CD', serial: '8X1234567890', año: '2015', marca: 'TOYOTA', modelo: 'COROLLA' },
+  };
+  const { payload } = buildEmissionRequest(state, { mprima: 10, mprimaext: 1, ptasa: 1 });
+  assert.deepEqual(payload.beneficiario_final, anid);
+});
