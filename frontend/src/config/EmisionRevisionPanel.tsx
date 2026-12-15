@@ -78,6 +78,8 @@ type Submission = {
       url_ingreso_caja?: string;
       url_conductor_habitual?: string;
       url_club_arys?: string;
+      /** Anexos del plan (nest_auth.plan_anexo, ej. Beneficiario Preferencial de Vida CAPRE). */
+      url_anexos?: { codigo?: string; titulo?: string; url?: string }[];
       emittedAt?: string;
     };
     selectedPlan?: { name?: string; cplan?: string };
@@ -250,6 +252,10 @@ function collectPolicyDocLinks(sub: Submission): DocLink[] {
   push('ingreso', 'Ingreso de caja', emission?.url_ingreso_caja, 'annex');
   push('conductor', 'Anexo conductor habitual', emission?.url_conductor_habitual, 'annex');
   push('arys', 'Club Arys', emission?.url_club_arys, 'annex');
+  const anexos = emission?.url_anexos;
+  (Array.isArray(anexos) ? anexos : []).forEach((anexo, i) => {
+    push(`anexo-${anexo?.codigo || i}`, anexo?.titulo?.trim() || 'Anexo del plan', anexo?.url, 'annex');
+  });
 
   return items;
 }
