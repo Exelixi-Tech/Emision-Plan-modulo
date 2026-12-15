@@ -189,6 +189,8 @@ const OCR_DOC_LABELS: Record<string, string> = {
   licencia: 'Licencia',
   certificado: 'Certificado médico',
   pasaporte: 'Pasaporte',
+  // iTop R-095526: vehículo usado con el certificado aún a nombre del propietario anterior.
+  compra_venta: 'Documento de compra-venta',
 };
 
 /** Uploads OCR viven en `/ocr/files/...`, no en `/emision/files/...`. */
