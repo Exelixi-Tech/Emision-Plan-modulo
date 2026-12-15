@@ -329,6 +329,13 @@ export interface PolicyQuote {
 
 export type QuoteState = 'idle' | 'loading' | 'ready' | 'error';
 
+/** Anexo del plan devuelto por la emisión (nest_auth.plan_anexo, ej. Beneficiario Preferencial de Vida CAPRE). */
+export interface AnexoPlanDoc {
+  codigo?: string;
+  titulo?: string;
+  url: string;
+}
+
 export interface IssuedPolicy {
   /** Numero de poliza La Mundial (ej. "18-1-0000048127"). Tambien expuesto como `number`. */
   number: string;
@@ -341,6 +348,8 @@ export interface IssuedPolicy {
   url_conductor_habitual?: string;
   url_club_arys?: string;
   url_ingreso_caja?: string;
+  /** Anexos del plan (solo si el plan los tiene configurados). */
+  url_anexos?: AnexoPlanDoc[];
   /** Identificador interno (no es el numero oficial). */
   internalPolicyId?: string;
   ncuota?: number;
