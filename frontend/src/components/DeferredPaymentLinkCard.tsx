@@ -32,6 +32,7 @@ export function DeferredPaymentLinkCard({
   onNewQuote,
 }: Props) {
   const [copiedUrl, setCopiedUrl] = useState(false);
+  const anexos = (policy.url_anexos ?? []).filter((a) => a?.url);
 
   async function copyText(text: string, label: string) {
     try {
@@ -222,7 +223,7 @@ export function DeferredPaymentLinkCard({
       </div>
 
       {/* Documentos emitidos */}
-      {(policy.urlpoliza || policy.url_conductor_habitual || policy.url_club_arys) && (
+      {(policy.urlpoliza || policy.url_conductor_habitual || policy.url_club_arys || anexos.length > 0) && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2">
           <p className="text-[0.65rem] font-bold uppercase tracking-wider text-slate-400">
             Documentos de la póliza
@@ -240,6 +241,19 @@ export function DeferredPaymentLinkCard({
                 <ExternalLink size={13} />
               </a>
             )}
+            {anexos.map((anexo, i) => (
+              <a
+                key={anexo.codigo || anexo.url}
+                href={anexo.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-800 hover:bg-slate-100 transition-colors"
+              >
+                <FileDown size={15} className="shrink-0" />
+                <span className="flex-1">{anexo.titulo || `Anexo ${i + 1}`}</span>
+                <ExternalLink size={13} />
+              </a>
+            ))}
             {policy.url_conductor_habitual && (
               <a
                 href={policy.url_conductor_habitual}
