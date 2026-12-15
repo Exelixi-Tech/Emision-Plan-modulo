@@ -696,6 +696,7 @@ router.post('/emision', async (req, res) => {
       cnrecibo: emitted.cnrecibo,
       urlpoliza: emitted.urlpoliza,
       url_ingreso_caja,
+      ...(emitted.url_anexos?.length ? { url_anexos: emitted.url_anexos } : {}),
       emittedAt: new Date().toISOString(),
       quote: {
         mprima: cotizacion.mprima,
@@ -755,6 +756,7 @@ router.post('/emision', async (req, res) => {
         cnrecibo: emitted.cnrecibo,
         urlpoliza: emitted.urlpoliza,
         url_ingreso_caja,
+        ...(emitted.url_anexos?.length ? { url_anexos: emitted.url_anexos } : {}),
         ncuota: emitted.ncuota,
         internalPolicyId: metadata.internalPolicyId,
         emittedAt: new Date().toISOString(),

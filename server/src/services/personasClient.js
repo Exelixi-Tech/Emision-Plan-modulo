@@ -221,6 +221,8 @@ async function createEmissionPerson(payload) {
       // Activación de tarjeta (cards/activate) tras emitir.
       cpoliza: r.cpoliza,
       casegurado: r.casegurado,
+      /** Anexos del plan (nest_auth.plan_anexo, ej. Vida CAPRE): [{ codigo, titulo, url }]. */
+      url_anexos: Array.isArray(r.url_anexos) ? r.url_anexos : undefined,
       message: r.message,
       raw: response.data,
     };

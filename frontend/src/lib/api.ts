@@ -1,7 +1,7 @@
 import axios, { AxiosError } from 'axios';
 import type { CanalVisibility } from './canal-visibility';
 import type { DocType, OcrResult, DocumentFile, PolicyCoverageLine } from '../types';
-import type { ProveedorItem } from '../types';
+import type { ProveedorItem, AnexoPlanDoc } from '../types';
 import { moduleApiBase } from './app-base';
 import { attachNexusTokenAxios, decodeNexusTokenMetadata, getNexusToken } from './nexus-token-client';
 import { useWizardStore } from '../store/wizardStore';
@@ -371,6 +371,8 @@ export interface EmittedPolicy {
   url_club_arys?: string;
   /** URL comprobante ingreso de caja Sis2000. */
   url_ingreso_caja?: string;
+  /** Anexos del plan (ej. Beneficiario Preferencial de Vida CAPRE). */
+  url_anexos?: AnexoPlanDoc[];
   /** Numero de cuota (1 = primera cuota / pago anual). */
   ncuota?: number;
   /** Identificador interno de control (no es el numero de poliza). */

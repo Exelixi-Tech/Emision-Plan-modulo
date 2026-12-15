@@ -116,6 +116,7 @@ function emissionPayload(emission) {
     url_ingreso_caja: emission.url_ingreso_caja,
     url_conductor_habitual: emission.url_conductor_habitual,
     url_club_arys: emission.url_club_arys,
+    ...(emission.url_anexos?.length ? { url_anexos: emission.url_anexos } : {}),
     emittedAt: emission.emittedAt,
     quote: emission.quote,
   };
