@@ -46,6 +46,7 @@ const { productLabelFromMeta } = require('../config/healthQuestionsByRamo');
 const { construirProductosScoring } = require('../config/productosScoring');
 const { adjustPremiumByAnswers } = require('../lib/healthPremiumAdjust');
 const { classifyPersonasError } = require('../lib/personasErrorClass');
+const { withNexusMetadata: sharedWithNexusMetadata } = require('../lib/nexusMetadata');
 
 function asRecord(value) {
   return value && typeof value === 'object' ? value : {};
@@ -74,16 +75,18 @@ function resolveFuneralRefs(state) {
   };
 }
 
-/** Fusiona metadata SSO del JWT (nexusAuth) en state.metadataCanal — igual que RCV. */
+/**
+ * Fusiona la metadata SSO del JWT (nexusAuth) en state.metadataCanal.
+ * Con token verificado se usa la misma regla que patrimoniales: cproductor/centidad/citem salen del token
+ * y el cliente solo puede cambiarlos si el token le da permiso de selección (lib/nexusMetadata).
+ * Sin metadata de token (sin sesión) se deja el state como llegó, igual que antes.
+ */
 function withNexusMetadata(state, nexusMetadata) {
   if (!state || typeof state !== 'object') return state;
   if (!nexusMetadata || typeof nexusMetadata !== 'object' || !Object.keys(nexusMetadata).length) {
     return state;
   }
-  return {
-    ...state,
-    metadataCanal: { ...(state.metadataCanal || {}), ...nexusMetadata },
-  };
+  return sharedWithNexusMetadata(state, nexusMetadata);
 }
 
 /**

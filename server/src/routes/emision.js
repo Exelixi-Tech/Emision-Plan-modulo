@@ -44,7 +44,7 @@ const {
  * tarjeta emite con el canal del lote y nunca con el token ni con el selector de productor.
  * Cualquier cambio debe pasar test/rcvWithNexusMetadata.test.js.
  */
-function withNexusMetadata(state, nexusMetadata) {
+function withNexusMetadata(state, nexusMetadata, opts = {}) {
   if (!state || typeof state !== 'object') return state;
   const actorKeys = ['cgestor', 'cgestor_in', 'centidad', 'citem', 'cproductor', 'ccanalalt_in', 'cscanalalt_in', 'ccanalalt', 'cscanalalt'];
   const sources = [];
@@ -57,7 +57,11 @@ function withNexusMetadata(state, nexusMetadata) {
 
   const mergedMeta = { ...(state.metadataCanal || {}), ...(nexusMetadata || {}) };
   // Quien pudo elegir productor en el selector: se emite con ese productor, no con el del token.
-  const usaSeleccion = puedeElegirProductor({ ...mergedMeta, cproductor: nexusMetadata?.cproductor }) && state.metadataCanal?.productorSeleccionado === true;
+  // El permiso se evalúa SOLO con la metadata del token (origen/crol/cproductor): lo que el cliente
+  // ponga en metadataCanal no cuenta, y con token sin firma (bypass por origen) nunca hay selección.
+  const usaSeleccion = opts.sinFirma !== true
+    && puedeElegirProductor(nexusMetadata && typeof nexusMetadata === 'object' ? nexusMetadata : {})
+    && state.metadataCanal?.productorSeleccionado === true;
   const seleccionKeys = new Set(['cproductor', 'centidad', 'citem']);
   for (const key of actorKeys) {
     if (usaSeleccion && seleccionKeys.has(key) && state.metadataCanal?.[key]) {
@@ -184,7 +188,7 @@ router.post('/policies/quote', async (req, res) => {
     if (!state || !state.vehicle) {
       return res.status(400).json({ success: false, code: 'MISSING_STATE', message: 'state.vehicle requerido.' });
     }
-    const result = await policyService.quote(withNexusMetadata(state, req.nexusMetadata), { plan });
+    const result = await policyService.quote(withNexusMetadata(state, req.nexusMetadata, { sinFirma: req.nexusMetadataSinFirma === true }), { plan });
     return res.status(200).json({
       success: true,
       mprima: result.mprima,
@@ -232,7 +236,7 @@ router.post('/policies/validate', (req, res) => {
     if (!state || !state.vehicle || !state.tomador) {
       return res.status(400).json({ success: false, code: 'MISSING_STATE', message: 'Datos incompletos. Envia { state }.' });
     }
-    const mergedState = withNexusMetadata(state, req.nexusMetadata);
+    const mergedState = withNexusMetadata(state, req.nexusMetadata, { sinFirma: req.nexusMetadataSinFirma === true });
     const errors = validateStateForEmit(mergedState, { plan, frecuencia, ndias });
     console.log(`[policies/validate] ${errors.length ? `errores=${errors.join('; ')}` : 'ok'}`);
     return res.status(200).json({ success: true, ok: errors.length === 0, errors });
@@ -262,7 +266,7 @@ router.post('/policies/emit', async (req, res) => {
       });
     }
 
-    const mergedState = withNexusMetadata(state, req.nexusMetadata);
+    const mergedState = withNexusMetadata(state, req.nexusMetadata, { sinFirma: req.nexusMetadataSinFirma === true });
     const meta = mergedState.metadataCanal || {};
     console.log(
       `[modulo-emision/emit] metadataCanal centidad=${meta.centidad ?? '?'} citem=${meta.citem ?? '?'} cproductor=${meta.cproductor ?? 'default'} cusuario=${meta.cusuario ?? meta.cusuario_planes ?? 'default'} cgestor=${meta.cgestor ?? 'none'} jwtKeys=${Object.keys(req.nexusMetadata || {}).join(',') || 'none'}`,

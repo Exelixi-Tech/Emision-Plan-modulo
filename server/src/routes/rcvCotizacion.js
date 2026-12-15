@@ -93,7 +93,7 @@ emitGuard.post('/policies/emit', async (req, res, next) => {
         stage: 'emit',
       });
     }
-    const mergedState = withNexusMetadata(state, req.nexusMetadata);
+    const mergedState = withNexusMetadata(state, req.nexusMetadata, { sinFirma: req.nexusMetadataSinFirma === true });
     const result = await service.emitirDesdeCotizacion({ tokenCproces, state: mergedState, tokenMetadata: req.nexusMetadata });
 
     const expediente = await archiveExpedienteAfterEmit({

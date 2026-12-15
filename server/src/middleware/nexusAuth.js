@@ -98,13 +98,25 @@ async function nexusAuth(req, res, next) {
     req.submoduloId = EXPECTED_SUBMODS.length > 0 ? EXPECTED_SUBMODS[0] : 17;
 
     if (token) {
-      try {
-        const decoded = jwt.decode(token);
-        req.nexusMetadataSinFirma = true;
-        if (decoded && typeof decoded === 'object') {
-          req.nexusMetadata = decoded.metadata || {};
-        }
-      } catch { /* ignorar token malformado en bypass */ }
+      // Origin/Referer los fija el cliente: el bypass NO acredita identidad. La metadata del token
+      // (productor, rol, canal) solo se usa si la firma es válida; un JWT forjado o sin firma queda en {}.
+      req.nexusMetadataSinFirma = true;
+      req.nexusMetadata = {};
+      if (SECRET) {
+        try {
+          const verified = jwt.verify(token, SECRET, { ignoreExpiration: true });
+          if (verified && typeof verified === 'object') {
+            req.nexusMetadata = verified.metadata || {};
+            req.nexusMetadataSinFirma = false;
+          }
+        } catch { /* firma inválida o token malformado: sin metadata */ }
+      } else {
+        // Sin TENANT_TOKEN_SECRET no se puede verificar: comportamiento heredado (solo desarrollo).
+        try {
+          const decoded = jwt.decode(token);
+          if (decoded && typeof decoded === 'object') req.nexusMetadata = decoded.metadata || {};
+        } catch { /* ignorar token malformado en bypass */ }
+      }
     }
 
     return done(req, res, next);

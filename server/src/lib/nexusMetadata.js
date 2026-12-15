@@ -69,7 +69,7 @@ function withNexusMetadata(state, nexusMetadata) {
   const tokenMeta = hasVerifiedAuth ? nexusMetadata : {};
 
   // decodeJwtMetadata solo como fallback en desarrollo local si NO hay nexusMetadata verificado
-  const unverifiedTokenMeta = !hasVerifiedAuth
+  const unverifiedTokenMeta = !hasVerifiedAuth && process.env.NEXUS_AUTH_ENABLED !== 'true'
     ? (['nexus_token', 'nexusToken']
       .map((k) => (typeof state[k] === 'string' ? decodeJwtMetadata(state[k]) : null))
       .find(Boolean) || {})
