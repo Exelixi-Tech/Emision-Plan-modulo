@@ -18,6 +18,7 @@ const personasMapper = require('../services/personasMapper');
 const { resolveCanalKey } = require('../lib/canalKey');
 const { buildFuneralCheckoutPatch } = require('../lib/funeralCheckoutPatch');
 const { resolveBeneficiarioFinalTomador } = require('../services/beneficiarioFinal');
+const { validateCombinadoSubmission } = require('../services/validateCombinadoSubmission');
 
 const router = express.Router();
 
@@ -98,8 +99,9 @@ router.post('/submissions', async (req, res) => {
   const canal = resolveCanalKey(metadata);
 
   const tomador = body.tomador ?? {};
-  const selectedPlan = body.selectedPlan ?? {};
-  const cramo = positiveCramo(metadata.cramo)
+  const rawSelectedPlan = body.selectedPlan && typeof body.selectedPlan === 'object' ? body.selectedPlan : {};
+  let selectedPlan = rawSelectedPlan;
+  let cramo = positiveCramo(metadata.cramo)
     ?? positiveCramo(body.cramo)
     ?? positiveCramo(selectedPlan.cramo)
     ?? 9;
@@ -109,6 +111,28 @@ router.post('/submissions', async (req, res) => {
   const tomadorEmail = String(tomador.email ?? body.tomadorEmail ?? '').trim() || null;
 
   try {
+    // Revalidación de seguridad (producto 51 / Combinado Familiar): confirma en el servidor
+    // que tanto el plan como el proveedor pertenecen legítimamente al producto/ramo 51 y están activos.
+    const combinadoCheck = await validateCombinadoSubmission({
+      cplan,
+      selectedPlan,
+      cproveedor: body.cproveedor,
+      cramo,
+      authMetadata: req.nexusMetadata && typeof req.nexusMetadata === 'object' ? req.nexusMetadata : {},
+      metadata,
+      body,
+    });
+    if (combinadoCheck.validated) {
+      cramo = combinadoCheck.cramo;
+      selectedPlan = {
+        ...selectedPlan,
+        cplan: String(combinadoCheck.authorizedPlan.cplan || cplan).trim(),
+        cramo: combinadoCheck.cramo,
+        cproducto: combinadoCheck.cproducto,
+        proveedor: combinadoCheck.authorizedProveedor,
+      };
+    }
+
     // Gate Sis2000: si ya hay póliza vigente, no crear solicitud ni avisar al técnico.
     await assertPersonasCanEmit(
       {
@@ -120,7 +144,9 @@ router.post('/submissions', async (req, res) => {
       { plan: cplan },
     );
 
-    const cproductoCuestionario = body.cproducto ?? cproductoEfectivo(metadata);
+    const cproductoCuestionario = combinadoCheck.validated
+      ? combinadoCheck.cproducto
+      : (body.cproducto ?? cproductoEfectivo(metadata));
     const { questions, scoringRules } = await resolveQuestionsForPlan(cplan, {
       empresaId,
       metadata,
@@ -245,9 +271,9 @@ router.post('/submissions', async (req, res) => {
       beneficiario: body.beneficiario ?? null,
       funeral: body.funeral ?? null,
       // cproductoCuestionario: producto con el que se puntuó; la emisión lo reusa (no se pisa cproducto).
-      selectedPlan: body.selectedPlan
-        ? { ...body.selectedPlan, cproductoCuestionario: String(cproductoCuestionario ?? '') }
-        : null,
+      selectedPlan: Object.keys(selectedPlan).length
+        ? { ...selectedPlan, cproductoCuestionario: String(cproductoCuestionario ?? '') }
+        : (body.selectedPlan ? { ...body.selectedPlan, cproductoCuestionario: String(cproductoCuestionario ?? '') } : null),
       quote: quoteFinal,
       quoteState: body.quoteState ?? null,
       /** Detalle interno: prima base, recargo/descuento por asegurado y preguntas. */

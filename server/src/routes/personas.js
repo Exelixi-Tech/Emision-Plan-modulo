@@ -46,6 +46,7 @@ const { productLabelFromMeta } = require('../config/healthQuestionsByRamo');
 const { construirProductosScoring } = require('../config/productosScoring');
 const { adjustPremiumByAnswers } = require('../lib/healthPremiumAdjust');
 const { classifyPersonasError } = require('../lib/personasErrorClass');
+const { validateCombinadoFromWizardState } = require('../services/validateCombinadoSubmission');
 
 function asRecord(value) {
   return value && typeof value === 'object' ? value : {};
@@ -422,12 +423,43 @@ router.post('/poliza-vigente', async (req, res) => {
 // ── POST /validacion ──────────────────────────────────────────────────────────
 router.post('/validacion', async (req, res) => {
   const { state, plan: bodyPlan } = req.body || {};
-  const mergedState = withNexusMetadata(state, req.nexusMetadata);
+  let mergedState = withNexusMetadata(state, req.nexusMetadata);
   const cplan = bodyPlan || mergedState?.selectedPlan?.cplan;
 
   try {
+    // Revalidación de seguridad (producto 51 / Combinado Familiar): cubre también el flujo
+    // sin cuestionario (`advanceSinCuestionario`) antes de pasar a Pagos.
+    const combinadoCheck = await validateCombinadoFromWizardState({
+      state: mergedState,
+      plan: cplan,
+      authMetadata: req.nexusMetadata && typeof req.nexusMetadata === 'object' ? req.nexusMetadata : {},
+    });
+    if (combinadoCheck.validated) {
+      mergedState = {
+        ...mergedState,
+        cproveedor: String(combinadoCheck.authorizedProveedor.cci_rif),
+        selectedProveedor: combinadoCheck.authorizedProveedor,
+        selectedPlan: {
+          ...(mergedState?.selectedPlan || {}),
+          cplan: String(combinadoCheck.authorizedPlan.cplan || cplan).trim(),
+          cramo: combinadoCheck.cramo,
+          cproducto: combinadoCheck.cproducto,
+          proveedor: combinadoCheck.authorizedProveedor,
+        },
+      };
+    }
+
     const validation = await assertPersonasCanEmit(mergedState, { plan: cplan });
-    res.json({ success: true, validation: validation.result });
+    res.json({
+      success: true,
+      validation: validation.result,
+      ...(combinadoCheck.validated
+        ? {
+            authorizedPlan: combinadoCheck.authorizedPlan,
+            authorizedProveedor: combinadoCheck.authorizedProveedor,
+          }
+        : {}),
+    });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const httpStatus = err.httpStatus || 502;
@@ -447,7 +479,7 @@ router.post('/validacion', async (req, res) => {
 // Recibe el estado del wizard: { state: { tomador, funeral, selectedPlan }, frecuencia? }
 router.post('/emision', async (req, res) => {
   const { state: rawState, frecuencia } = req.body || {};
-  const state = withNexusMetadata(rawState, req.nexusMetadata);
+  let state = withNexusMetadata(rawState, req.nexusMetadata);
   const funeral = state?.funeral || {};
   // Tarjeta de personas: sin aceptar mecanismos/términos y la declaración de salud no se emite.
   const sinFactura = rechazoSinFotoFactura(state);
@@ -460,7 +492,7 @@ router.post('/emision', async (req, res) => {
     });
   }
   const cplan = state?.selectedPlan?.cplan;
-  const cramo = resolvePersonasCramo({
+  let cramo = resolvePersonasCramo({
     selectedPlan: state?.selectedPlan,
     metadataCanal: state?.metadataCanal,
     cproducto: state?.metadataCanal?.cproducto,
@@ -526,6 +558,30 @@ router.post('/emision', async (req, res) => {
   }
 
   try {
+    // 0. Revalidación de seguridad (producto 51 / Combinado Familiar): garantiza en el servidor
+    //    que plan y proveedor pertenecen legítimamente al producto/ramo 51 antes de cotizar o emitir.
+    const combinadoCheck = await validateCombinadoFromWizardState({
+      state,
+      plan: cplan,
+      cramo,
+      authMetadata: req.nexusMetadata && typeof req.nexusMetadata === 'object' ? req.nexusMetadata : {},
+    });
+    if (combinadoCheck.validated) {
+      cramo = combinadoCheck.cramo;
+      state = {
+        ...state,
+        cproveedor: String(combinadoCheck.authorizedProveedor.cci_rif),
+        selectedProveedor: combinadoCheck.authorizedProveedor,
+        selectedPlan: {
+          ...(state.selectedPlan || {}),
+          cplan: String(combinadoCheck.authorizedPlan.cplan || cplan).trim(),
+          cramo: combinadoCheck.cramo,
+          cproducto: combinadoCheck.cproducto,
+          proveedor: combinadoCheck.authorizedProveedor,
+        },
+      };
+    }
+
     // 1. Cotiza para obtener la prima autoritativa.
     let cotizacion = await personasClient.getCotizacionPer({ cramo, cplan, asegurados, ifrecuencia: ifrecuenciaCotiza, ...(vigencia ?? {}) });
 
