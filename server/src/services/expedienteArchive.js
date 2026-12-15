@@ -14,6 +14,8 @@ const DOC_KEYS = [
   'rif',
   'pasaporte',
   'factura',
+  // iTop R-095526: documento de compra-venta (vehículo usado con el certificado aún a nombre de quien vende).
+  'compra_venta',
 ];
 
 function onlyDigits(v) {
