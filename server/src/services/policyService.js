@@ -31,6 +31,7 @@ const {
   getBaseUrl: getNestApiUrl,
 } = require('./nestApiClient');
 const { resolveIngresoCajaAfterPayment } = require('./collectionAfterPayment');
+const { avisarCobroPorWhatsapp } = require('./whatsappAvisoCobro');
 const { activateTarjetaAfterEmit, isRcvTarjetaFlow } = require('./tarjetaActivateAfterEmit');
 const {
   buildQuoteRequest,
@@ -654,6 +655,17 @@ async function quoteAndEmit(state, overrides = {}) {
       );
     });
   }
+
+  // WhatsApp del cobro (plantilla «pago recibido»): no se espera ni bloquea la emisión.
+  void avisarCobroPorWhatsapp({
+    flujo: 'Policy',
+    telefono: payload.telefono_tomador || payload.xtelefono_tomador || state?.tomador?.telefono,
+    nombre: payload.nombre_tomador || payload.xnombre_tomador,
+    apellido: payload.apellido_tomador || payload.xapellido_tomador,
+    emission,
+    urlIngresoCaja: url_ingreso_caja,
+    metadata,
+  });
 
   return {
     internalPolicyId: metadata.internalPolicyId,

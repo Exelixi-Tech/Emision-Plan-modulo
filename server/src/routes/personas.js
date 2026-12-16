@@ -15,6 +15,7 @@ const personasMapper = require('../services/personasMapper');
 const { resolveNedadAsegurado } = personasMapper;
 const { assertPersonasCanEmit } = require('../services/assertPersonasCanEmit');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
+const { avisarCobroPorWhatsapp } = require('../services/whatsappAvisoCobro');
 const { registrarPendiente } = require('../services/postEmisionPendiente');
 const { activateTarjetaAfterEmit, isRcvTarjetaFlow: isTarjetaFlow } = require('../services/tarjetaActivateAfterEmit');
 const {
@@ -727,6 +728,15 @@ router.post('/emision', async (req, res) => {
     });
     if (url_ingreso_caja) {
       console.log(`[personas/emision] URL ingreso caja: ${url_ingreso_caja}`);
+      void avisarCobroPorWhatsapp({
+        flujo: 'personas/emision',
+        telefono: state.tomador?.telefono,
+        nombre: state.tomador?.nombre,
+        apellido: state.tomador?.apellido,
+        emission: emitted,
+        urlIngresoCaja: url_ingreso_caja,
+        metadata: emitMetadata,
+      });
     }
 
     // Flujo tarjeta: activa la tarjeta en La Mundial (fail-open, igual que RCV).
