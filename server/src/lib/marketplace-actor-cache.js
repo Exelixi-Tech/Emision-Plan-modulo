@@ -54,14 +54,16 @@ function sidFromReq(req) {
   return null;
 }
 
+/**
+ * Solo la sesión (sid). Antes también se guardaba por productor, citem y entidad: un gestor de un canal
+ * (p. ej. 80080-2166-4540, Grupo Ariesco) quedaba pegado a TODO el productor 80080 y se aplicaba a sesiones
+ * de otros usuarios sin gestor propio, que terminaban emitidas en el canal de ese gestor (15-dic, GCIA).
+ * El gestor solo se restaura dentro de la misma sesión (caso para el que existe: el heartbeat de Nexus lo borra).
+ */
+// eslint-disable-next-line no-unused-vars
 function keysFrom(req, meta = {}) {
   const sid = sidFromReq(req);
-  return [
-    sid ? `sid:${sid}` : '',
-    meta.citem ? `item:${meta.citem}` : '',
-    meta.cproductor ? `prod:${meta.cproductor}` : '',
-    meta.centidad && meta.citem ? `${meta.centidad}:${meta.citem}` : '',
-  ].filter(Boolean);
+  return sid ? [`sid:${sid}`] : [];
 }
 
 function remember(cgestor, keys) {
