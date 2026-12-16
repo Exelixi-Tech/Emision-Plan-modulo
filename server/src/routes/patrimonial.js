@@ -13,6 +13,7 @@ const nestApiClient = require('../services/nestApiClient');
 const { mapWizardToGeneralRisksEmitDto } = require('../services/patrimonialMapper');
 const { recargoPctDelEstado } = require('../lib/scoringFlujos');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
+const { avisarCobroPorWhatsapp } = require('../services/whatsappAvisoCobro');
 const { recordFuneralEmissionFlexible } = require('../services/nexusFuneralSubmission');
 const { archiveExpedienteAfterEmit } = require('../services/expedienteArchive');
 
@@ -534,6 +535,15 @@ async function handleEmit(req, res) {
     const url_ingreso_caja = await resolveIngresoCajaAfterPayment(state, {
       cnrecibo: emitted.cnrecibo,
       mpagoFallback: cotizacion.mprima,
+      metadata: emitMetadata,
+    });
+    void avisarCobroPorWhatsapp({
+      flujo: 'patrimonial/emision',
+      telefono: state.tomador?.telefono,
+      nombre: state.tomador?.nombre,
+      apellido: state.tomador?.apellido,
+      emission: emitted,
+      urlIngresoCaja: url_ingreso_caja,
       metadata: emitMetadata,
     });
 

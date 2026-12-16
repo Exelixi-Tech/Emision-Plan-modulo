@@ -903,6 +903,33 @@ async function markAutopagoEmitidaViaNestApi(token, payload) {
   throw err;
 }
 
+/**
+ * Avisa por WhatsApp el cobro de una póliza emitida vía POST /api/v1/whatsapp/policy-emission.
+ * Fire-and-forget desde las emisiones; nest-api responde 200 con { sent, reason? }.
+ */
+async function sendPolicyWhatsappViaNestApi(payload) {
+  const url = `${getBaseUrl()}/api/v1/whatsapp/policy-emission`;
+  const response = trackResponse(await axios.post(url, payload, {
+    headers: await buildAuthHeaders(),
+    timeout: getTimeout(),
+    validateStatus: () => true,
+  }));
+
+  if (response.status >= 200 && response.status < 300) {
+    return response.data;
+  }
+
+  const err = new Error(
+    response.data?.error
+      || response.data?.message
+      || `HTTP ${response.status} enviando WhatsApp póliza`,
+  );
+  err.code = 'NEST_API_WHATSAPP_ERROR';
+  err.httpStatus = response.status;
+  err.raw = response.data;
+  throw err;
+}
+
 module.exports = {
   getCotizacionViaNestApi,
   markAutopagoEmitidaViaNestApi,
@@ -918,6 +945,7 @@ module.exports = {
   generateConductorHabitualViaNestApi,
   getAnexoArysPlanBasicoViaNestApi,
   sendPolicyEmailViaNestApi,
+  sendPolicyWhatsappViaNestApi,
   getBaseUrl,
   getApiKey,
   buildHeaders,

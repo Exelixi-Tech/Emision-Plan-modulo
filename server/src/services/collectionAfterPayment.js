@@ -79,6 +79,8 @@ async function resolveIngresoCajaAfterPayment(state, { cnrecibo, mpagoFallback, 
       cbanco_dest_ref: pay.cbanco_dest_ref ? String(pay.cbanco_dest_ref).trim() : undefined,
     });
     metadata.collection = collectionResult;
+    // Para el aviso por WhatsApp (whatsappAvisoCobro): lo cobrado y la fecha del pago.
+    metadata.cobro = { mpago: mpago, fpago: String(fpago).slice(0, 10) };
     const url = collectionResult?.ingresoCaja;
     if (url) return String(url);
   } catch (err) {
