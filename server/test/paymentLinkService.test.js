@@ -787,3 +787,22 @@ test('deferredNotifyAuth accepts Pagos tenant JWT and shared secret when NEXUS_A
     if (prevDeferredSecret === undefined) delete process.env.DEFERRED_NOTIFY_SECRET; else process.env.DEFERRED_NOTIFY_SECRET = prevDeferredSecret;
   }
 });
+
+test('buildCheckoutLinkRequest: lleva los anexos del plan al enlace de pago (iTop R-095690)', () => {
+  const checkoutInfo = computeFirstInstallmentCheckout({
+    flow: 'personas',
+    quote: { mprima: 4000, mprimaext: 80, primaCuotaInicial: 20, ptasa: 50 },
+    planName: 'Vida CAPRE',
+    cnpoliza: '1-19-190001491',
+    cnrecibo: 'REC-1',
+  });
+  const anexo = { codigo: 'BENEF-PREF', titulo: 'Anexo Beneficiario Preferencial', url: 'https://nest/api/v1/documents/pdf/anexo_x.pdf' };
+  const base = {
+    empresaId: 1, moduloGroupId: 1, flow: 'personas', state: {}, meta: {}, checkoutInfo,
+    notifyUrl: 'http://127.0.0.1:4004/api/payment-links/notify',
+  };
+  const con = buildCheckoutLinkRequest({ ...base, policy: { cnpoliza: '1-19-190001491', cnrecibo: 'REC-1', url_anexos: [anexo] } });
+  assert.deepEqual(con.payload.url_anexos, [anexo]);
+  const sin = buildCheckoutLinkRequest({ ...base, policy: { cnpoliza: '1-19-190001491', cnrecibo: 'REC-1' } });
+  assert.equal('url_anexos' in sin.payload, false);
+});

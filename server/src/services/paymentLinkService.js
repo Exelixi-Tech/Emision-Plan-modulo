@@ -350,6 +350,8 @@ function buildCheckoutPayload({
       urlpoliza: policy?.urlpoliza || '',
       url_conductor_habitual: policy?.url_conductor_habitual || '',
       url_club_arys: policy?.url_club_arys || '',
+      // Anexos del plan (iTop R-095690, ej. Vida CAPRE): Pagos los muestra al cobrar la póliza pendiente.
+      ...(Array.isArray(policy?.url_anexos) && policy.url_anexos.length ? { url_anexos: policy.url_anexos } : {}),
       frecuencia: checkoutInfo.ifrecuencia,
       ifrecuencia: checkoutInfo.ifrecuencia,
       fraccionado: checkoutInfo.fraccionado,
