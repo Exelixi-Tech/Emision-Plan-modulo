@@ -904,6 +904,8 @@ function createPaymentLinksRouter(deps = {}) {
             reference,
             urlpoliza,
             urlIngresoCaja: url_ingreso_caja || '',
+            // Anexos del plan (iTop R-095690): vienen en el payload diferido (paymentLinkService).
+            urlAnexos: Array.isArray(p.url_anexos) ? p.url_anexos : [],
           }))
           .catch((mailErr) => ({
             sent: false,

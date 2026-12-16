@@ -11,6 +11,7 @@
  *   - MAIL_REDIRECT (opcional QA: redirige todos los correos a esta cuenta)
  */
 const sgMail = require('@sendgrid/mail');
+const { descargarAnexosPdf } = require('./anexosCorreo');
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 let _configuredApiKey = '';
@@ -106,6 +107,7 @@ async function sendDynamicTemplate({
   toEmail,
   templateId,
   dynamicTemplateData = {},
+  attachments = [],
   mailClient,
 }) {
   const cleanTo = normalizeEmail(toEmail);
@@ -157,6 +159,7 @@ async function sendDynamicTemplate({
       from: resolveFromSender(),
       templateId: cleanTemplateId,
       dynamicTemplateData: templateData,
+      ...(Array.isArray(attachments) && attachments.length ? { attachments } : {}),
     });
     const first = Array.isArray(response) ? response[0] : response;
     const messageId = first?.headers?.['x-message-id'] || first?.headers?.['X-Message-Id'] || null;
@@ -226,7 +229,10 @@ async function sendCuotaPendienteEmail({
   });
 }
 
-/** Envía correo de pago recibido y documentos oficiales (Template 2) usando SendGrid. */
+/**
+ * Envía correo de pago recibido y documentos oficiales (Template 2) usando SendGrid.
+ * Anexos del plan (iTop R-095690): van como PDF adjunto y como `anexos`/`urlAnexo` en la plantilla.
+ */
 async function sendPagoRecibidoEmail({
   toEmail,
   insuredName,
@@ -238,9 +244,20 @@ async function sendPagoRecibidoEmail({
   reference = '',
   urlpoliza = '',
   urlIngresoCaja = '',
+  urlAnexos = [],
+  descargarAnexos = descargarAnexosPdf,
   mailClient,
 } = {}) {
   const polizaLabel = String(cnpoliza || 'N/A').trim() || 'N/A';
+  let anexos = [];
+  let adjuntos = [];
+  if (Array.isArray(urlAnexos) && urlAnexos.length) {
+    try {
+      ({ anexos = [], adjuntos = [] } = (await descargarAnexos(urlAnexos, { cnpoliza: polizaLabel })) || {});
+    } catch (err) {
+      console.warn(`[sendgrid] anexos de la póliza ${polizaLabel} no adjuntados: ${err?.message || err}`);
+    }
+  }
   const reciboLabel = String(cnrecibo || 'N/A').trim() || 'N/A';
   const montoBs = formatBsForEmail(amountVes);
   const cleanPolizaUrl = String(urlpoliza || '').trim();
@@ -250,6 +267,7 @@ async function sendPagoRecibidoEmail({
   return sendDynamicTemplate({
     toEmail,
     templateId: resolveTemplateId('pago_recibido'),
+    attachments: adjuntos,
     mailClient,
     dynamicTemplateData: {
       subject: `Pago confirmado — Póliza ${polizaLabel} · Recibo ${reciboLabel}`,
@@ -263,6 +281,12 @@ async function sendPagoRecibidoEmail({
       fecha: formatDateDMY(paidDate),
       ...(cleanPolizaUrl ? { urlPoliza: cleanPolizaUrl } : {}),
       ...(cleanCajaUrl ? { urlIngresoCaja: cleanCajaUrl } : {}),
+      ...(anexos.length
+        ? {
+          anexos: anexos.map((a) => ({ titulo: a.titulo || 'Anexo del plan', url: a.url })),
+          urlAnexo: anexos[0].url,
+        }
+        : {}),
       aviso: 'Conserve este comprobante junto con el cuadro de póliza y su ingreso de caja para futuras consultas.',
     },
   });
