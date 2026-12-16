@@ -16,6 +16,7 @@ const { resolveNedadAsegurado } = personasMapper;
 const { assertPersonasCanEmit } = require('../services/assertPersonasCanEmit');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
 const { avisarCobroPorWhatsapp } = require('../services/whatsappAvisoCobro');
+const { enviarCorreoPolizaPersonas } = require('../services/correoPolizaPersonas');
 const { registrarPendiente } = require('../services/postEmisionPendiente');
 const { activateTarjetaAfterEmit, isRcvTarjetaFlow: isTarjetaFlow } = require('../services/tarjetaActivateAfterEmit');
 const {
@@ -756,6 +757,9 @@ router.post('/emision', async (req, res) => {
         { xfotoFactura: facturaLink },
       );
     }
+
+    // Cuadro de póliza + anexos del plan por correo (pendiente por enlace: lo manda «Pago confirmado»). No bloquea.
+    void enviarCorreoPolizaPersonas({ state, emitted, urlIngresoCaja: url_ingreso_caja });
 
     const emissionRecord = {
       cnpoliza: emitted.cnpoliza,
