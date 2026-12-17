@@ -12,6 +12,7 @@ const personasRoutes = require('./personas');
 const patrimonialRoutes = require('./patrimonial');
 const exelixiRoutes = require('./exelixiEmission');
 const { fetchCanalVisibility, resolveEntityContext } = require('../services/canalClient');
+const coreLinkClient = require('../services/coreLinkClient');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
 const {
   getNexusApiKey,
@@ -297,7 +298,10 @@ function createPaymentLinksRouter(deps = {}) {
   const fetchVisibilityFn = deps.fetchVisibilityFn || fetchCanalVisibility;
   const resolveAllowedPayersFn = deps.resolveAllowedPayersFn || resolveAllowedPayersIfRestricted;
   const resolveNotifyUrlFn = deps.resolveNotifyUrlFn || resolveDeferredNotifyUrl;
-  const hasApiKeyFn = deps.hasApiKeyFn || (() => Boolean(getNexusApiKey()));
+  // Con CORE_PAYMENT_LINKS=on el enlace y los avisos los hace el Core (solo pólizas Sis2000 con recibo).
+  const usarCoreFn = deps.usarCoreFn || coreLinkClient.usarCore;
+  const coreLinkFn = deps.coreLinkFn || coreLinkClient.crearEnlaceCore;
+  const hasApiKeyFn = deps.hasApiKeyFn || (() => (usarCoreFn === coreLinkClient.usarCore && coreLinkClient.configuracion().habilitado) || Boolean(getNexusApiKey()));
 
   const _notifiedReceipts = new Map(); // cnrecibo -> { createdAt, body }
   const _inflightNotifications = new Map();
@@ -370,6 +374,47 @@ function createPaymentLinksRouter(deps = {}) {
 
     const [whatsapp, email] = await Promise.all([safeWhatsapp, safeEmail]);
     return { whatsapp, email };
+  }
+
+  /**
+   * Crea el enlace de pago y avisa al asegurado. Por el Core (CORE_PAYMENT_LINKS=on) o, si no, por Nexus + avisos
+   * propios (camino de siempre). Devuelve { paymentUrl, whatsapp, email }; lanza si no hay enlace.
+   */
+  async function crearEnlaceYAvisar({
+    req, flow, state, meta, policy, checkoutInfo, allowedPayers, empresaId, moduloGroupId,
+    sessionId, planName, insuredName, dueDate, targetPhone, targetEmail,
+  }) {
+    const checkoutBody = buildCheckoutLinkRequest({
+      empresaId,
+      moduloGroupId,
+      flow,
+      state,
+      meta,
+      policy,
+      checkoutInfo,
+      allowedPayers,
+      notifyUrl: resolveNotifyUrlFn(),
+      whatsappPhone: targetPhone,
+      customerEmail: targetEmail,
+      insuredName,
+    });
+    const publicOriginHint = resolvePublicOriginHint(req);
+    if (usarCoreFn(flow, policy)) {
+      const r = await coreLinkFn({ checkoutBody, flow, policy, sessionId, planName, insuredName, publicOriginHint });
+      return { paymentUrl: r.paymentUrl, whatsapp: r.whatsapp, email: r.email };
+    }
+    const session = await createSessionFn(checkoutBody, { publicOriginHint });
+    const { whatsapp, email } = await dispatchPendingLinkNotifications({
+      toPhone: targetPhone,
+      toEmail: targetEmail,
+      insuredName,
+      policy,
+      planName,
+      checkoutInfo,
+      dueDate,
+      checkoutUrl: session.redirect_url,
+    });
+    return { paymentUrl: session.redirect_url, whatsapp, email };
   }
 
   async function verifyPermission(req, state) {
@@ -458,7 +503,6 @@ function createPaymentLinksRouter(deps = {}) {
           const checkoutInfo = cached.checkoutInfo;
           const insuredName = resolveInsuredNameFromState(state, flow);
           const dueDate = resolveEmissionDueDate(cached.policy, state);
-          const notifyUrl = resolveNotifyUrlFn();
           const planName = state.selectedPlan?.name || body.plan || cached.policy.metadata?.planName || '';
           const { empresaId, moduloGroupId } = await resolveFlowContextFn({ req, state, sessionId });
           const allowedPayers = await resolveAllowedPayersFn({
@@ -466,39 +510,17 @@ function createPaymentLinksRouter(deps = {}) {
             flow,
             state,
           });
-          const checkoutBody = buildCheckoutLinkRequest({
-            empresaId,
-            moduloGroupId,
-            flow,
-            state,
-            meta,
-            policy: cached.policy,
-            checkoutInfo,
-            allowedPayers,
-            notifyUrl,
-            whatsappPhone: targetPhone,
-            customerEmail: targetEmail,
-            insuredName,
+          const link = await crearEnlaceYAvisar({
+            req, flow, state, meta, policy: cached.policy, checkoutInfo, allowedPayers, empresaId, moduloGroupId,
+            sessionId, planName, insuredName, dueDate, targetPhone, targetEmail,
           });
-          const session = await createSessionFn(checkoutBody, {
-            publicOriginHint: resolvePublicOriginHint(req),
-          });
-          const { whatsapp, email } = await dispatchPendingLinkNotifications({
-            toPhone: targetPhone,
-            toEmail: targetEmail,
-            insuredName,
-            policy: cached.policy,
-            planName,
-            checkoutInfo,
-            dueDate,
-            checkoutUrl: session.redirect_url,
-          });
+          const { whatsapp, email } = link;
           return res.status(200).json({
             success: true,
             reusedEmission: true,
             policy: cached.policy,
             checkout: checkoutInfo,
-            paymentUrl: session.redirect_url,
+            paymentUrl: link.paymentUrl,
             expiresInSeconds: 3600,
             whatsapp,
             email,
@@ -576,41 +598,19 @@ function createPaymentLinksRouter(deps = {}) {
       try {
         const insuredName = resolveInsuredNameFromState(state, flow);
         const dueDate = resolveEmissionDueDate(policy, state);
-        const notifyUrl = resolveNotifyUrlFn();
         const planName = state.selectedPlan?.name || body.plan || policy.metadata?.planName || '';
-        const checkoutBody = buildCheckoutLinkRequest({
-          empresaId: flowCtx.empresaId,
-          moduloGroupId: flowCtx.moduloGroupId,
-          flow,
-          state,
-          meta,
-          policy,
-          checkoutInfo,
-          allowedPayers,
-          notifyUrl,
-          whatsappPhone: targetPhone,
-          customerEmail: targetEmail,
-          insuredName,
+        const link = await crearEnlaceYAvisar({
+          req, flow, state, meta, policy, checkoutInfo, allowedPayers,
+          empresaId: flowCtx.empresaId, moduloGroupId: flowCtx.moduloGroupId,
+          sessionId, planName, insuredName, dueDate, targetPhone, targetEmail,
         });
-        const session = await createSessionFn(checkoutBody, {
-          publicOriginHint: resolvePublicOriginHint(req),
-        });
-        const { whatsapp, email } = await dispatchPendingLinkNotifications({
-          toPhone: targetPhone,
-          toEmail: targetEmail,
-          insuredName,
-          policy,
-          planName,
-          checkoutInfo,
-          dueDate,
-          checkoutUrl: session.redirect_url,
-        });
+        const { whatsapp, email } = link;
 
         return res.status(201).json({
           success: true,
           policy,
           checkout: checkoutInfo,
-          paymentUrl: session.redirect_url,
+          paymentUrl: link.paymentUrl,
           expiresInSeconds: 3600,
           whatsapp,
           email,
@@ -693,7 +693,6 @@ function createPaymentLinksRouter(deps = {}) {
       const sessionId = String(body.sessionId || state?.sessionId || '').trim();
       const insuredName = resolveInsuredNameFromState(state, flow);
       const dueDate = resolveEmissionDueDate(policy, state);
-      const notifyUrl = resolveNotifyUrlFn();
       const planName = state.selectedPlan?.name || body.plan || policy.metadata?.planName || '';
       const { empresaId, moduloGroupId } = await resolveFlowContextFn({ req, state, sessionId });
       const allowedPayers = await resolveAllowedPayersFn({
@@ -701,39 +700,17 @@ function createPaymentLinksRouter(deps = {}) {
         flow,
         state,
       });
-      const checkoutBody = buildCheckoutLinkRequest({
-        empresaId,
-        moduloGroupId,
-        flow,
-        state,
-        meta,
-        policy,
-        checkoutInfo,
-        allowedPayers,
-        notifyUrl,
-        whatsappPhone: targetPhone,
-        customerEmail: targetEmail,
-        insuredName,
+      const link = await crearEnlaceYAvisar({
+        req, flow, state, meta, policy, checkoutInfo, allowedPayers, empresaId, moduloGroupId,
+        sessionId, planName, insuredName, dueDate, targetPhone, targetEmail,
       });
-      const session = await createSessionFn(checkoutBody, {
-        publicOriginHint: resolvePublicOriginHint(req),
-      });
-      const { whatsapp, email } = await dispatchPendingLinkNotifications({
-        toPhone: targetPhone,
-        toEmail: targetEmail,
-        insuredName,
-        policy,
-        planName,
-        checkoutInfo,
-        dueDate,
-        checkoutUrl: session.redirect_url,
-      });
+      const { whatsapp, email } = link;
 
       return res.status(200).json({
         success: true,
         policy,
         checkout: checkoutInfo,
-        paymentUrl: session.redirect_url,
+        paymentUrl: link.paymentUrl,
         expiresInSeconds: 3600,
         whatsapp,
         email,
