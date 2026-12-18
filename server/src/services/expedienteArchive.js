@@ -16,6 +16,14 @@ const DOC_KEYS = [
   'factura',
   // iTop R-095526: documento de compra-venta (vehículo usado con el certificado aún a nombre de quien vende).
   'compra_venta',
+  'embarcacion',
+  'renave',
+  'navegabilidad',
+  'acta_constitutiva',
+  'cedula_rep_legal',
+  'recibo_servicio',
+  'referencia_bancaria',
+  'declaracion_islr',
 ];
 
 function onlyDigits(v) {
@@ -58,27 +66,43 @@ function buildNomenclatura(emission) {
 }
 
 /**
- * @param {object} documents
- * @param {object} [metadataCanal] tarjeta: xfoto_factura = link de la foto subida en OCR
+ * @param {object} [secondArg] metadataCanal (tarjeta: xfoto_factura) o recaudosAdicionales
+ * @param {object} [thirdArg] recaudosAdicionales cuando metadataCanal viene en secondArg
  * @returns {Array<{ url: string, docType: string, name?: string }>}
  */
-function filesFromDocuments(documents, metadataCanal) {
+function filesFromDocuments(documents, secondArg, thirdArg) {
+  const docs = documents && typeof documents === 'object' ? documents : {};
+  const second = secondArg && typeof secondArg === 'object' ? secondArg : {};
+  const third = thirdArg && typeof thirdArg === 'object' ? thirdArg : null;
+  const metadataCanal = second;
+  const extra = third || second;
   const out = [];
-  if (documents && typeof documents === 'object') {
-    for (const key of DOC_KEYS) {
-      const url = documents[key]?.file?.url;
-      if (!url) continue;
+  const seen = new Set();
+  for (const key of DOC_KEYS) {
+    const docUrl = docs[key]?.file?.url;
+    if (docUrl) {
       out.push({
-        url,
+        url: docUrl,
         docType: key,
-        name: documents[key]?.file?.name,
+        name: docs[key]?.file?.name,
       });
+      seen.add(key);
+      continue;
+    }
+    const extraUrl = extra[key]?.url;
+    if (extraUrl && !seen.has(key)) {
+      out.push({
+        url: extraUrl,
+        docType: key,
+        name: extra[key]?.name,
+      });
+      seen.add(key);
     }
   }
   // La factura subida antes de leer la cédula queda en _inbox (no en pendiente/):
   // sin el link explícito OCR no la encuentra al archivar.
   const xfoto = String(metadataCanal?.xfoto_factura || '').trim();
-  if (xfoto && !out.some((f) => f.docType === 'factura')) {
+  if (xfoto && !seen.has('factura')) {
     out.push({ url: xfoto, docType: 'factura' });
   }
   return out;
@@ -108,7 +132,11 @@ async function archiveExpedienteAfterEmit(args) {
   const ocrBase = String(process.env.OCR_API_URL || 'http://127.0.0.1:4001').replace(/\/$/, '');
   const cedula = resolveTitularCedula(args.state);
   const nomenclatura = buildNomenclatura(args.emission);
-  const files = filesFromDocuments(args.state?.documents, args.state?.metadataCanal);
+  const files = filesFromDocuments(
+    args.state?.documents,
+    args.state?.metadataCanal,
+    args.state?.patrimoniales?.recaudosAdicionales,
+  );
   const empresaNombre = String(args.empresaNombre || '').trim();
 
   if (!cedula) {

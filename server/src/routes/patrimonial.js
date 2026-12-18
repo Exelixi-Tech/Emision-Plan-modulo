@@ -196,6 +196,23 @@ function isEmbarcacionesSource(source) {
     || String(source.xform ?? '').toLowerCase().includes('embarcacion');
 }
 
+const EMBARCACIONES_EXTRA_DOCS_THRESHOLD_USD = 200;
+const EMBARCACIONES_EXTRA_DOC_KEYS = [
+  'recibo_servicio',
+  'referencia_bancaria',
+  'declaracion_islr',
+];
+
+function getMissingEmbarcacionesExtraDocs(state) {
+  const recaudos = state?.patrimoniales?.recaudosAdicionales;
+  const documents = state?.documents;
+  return EMBARCACIONES_EXTRA_DOC_KEYS.filter((key) => {
+    const recaudoUrl = typeof recaudos?.[key]?.url === 'string' ? recaudos[key].url.trim() : '';
+    const docUrl = typeof documents?.[key]?.file?.url === 'string' ? documents[key].file.url.trim() : '';
+    return !recaudoUrl && !docUrl;
+  });
+}
+
 /** Detecta el flujo de Embarcaciones (cproducto EMB o xform de embarcación). */
 function isEmbarcacionesFlow(state, req) {
   return [state?.metadataCanal, req?.nexusMetadata, state?.selectedPlan, state]
@@ -494,6 +511,23 @@ async function handleEmit(req, res) {
       precargo: await recargoPctDelEstado(state),
       ...canalCotizacion,
     });
+
+    if (
+      isEmbarcacionesFlow(state, req)
+      && Number(cotizacion?.mprimaext) > EMBARCACIONES_EXTRA_DOCS_THRESHOLD_USD
+    ) {
+      const missing = getMissingEmbarcacionesExtraDocs(state);
+      if (missing.length > 0) {
+        return res.status(400).json({
+          success: false,
+          status: false,
+          code: 'MISSING_REQUIRED_DOCS',
+          missing,
+          message: 'Para primas mayores a USD 200 se requieren recibo de servicio público, referencia bancaria y última declaración de ISLR.',
+          stage: 'emit',
+        });
+      }
+    }
 
     // 2. Construye el payload generalRisks
     const { payload, metadata } = mapWizardToGeneralRisksEmitDto(state, cotizacion, {
