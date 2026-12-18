@@ -7,6 +7,7 @@ import { validatePlanReady } from '../lib/planContinue';
 import { isCotizadorFlow } from '../lib/cotizador-flow';
 import { EmissionPlanShell } from './EmissionPlanShell';
 import { getEffectiveSsoMetadata, isEmbarcacionesMeta, shouldShowProductorSelector } from '../lib/productor-selector';
+import { getMissingEmbarcacionesExtraDocs, requiresEmbarcacionesExtraDocs } from '../lib/embarcaciones-plans';
 
 /**
  * Paso 4 — Patrimonial (Riesgos Generales, ramo 28).
@@ -50,6 +51,18 @@ export default function PatrimonialPlansApp() {
     if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
 
     const embarcaciones = isEmbarcacionesMeta(meta);
+    if (requiresEmbarcacionesExtraDocs(embarcaciones, quote?.mprimaext)) {
+      const missing = getMissingEmbarcacionesExtraDocs(
+        useWizardStore.getState().patrimoniales?.recaudosAdicionales,
+      );
+      if (missing.length > 0) {
+        toast.warning(
+          'Documentación requerida',
+          'Para primas mayores a USD 200 debes adjuntar: recibo de servicio público, referencia bancaria vigente y última declaración de ISLR.',
+        );
+        return;
+      }
+    }
     const backoffice = shouldShowProductorSelector(meta) || String(meta.origen ?? '').toLowerCase() === 'backoffice';
     const marketplace = String(meta.origen ?? meta.source ?? '').trim().toLowerCase() === 'marketplace';
     if (embarcaciones && backoffice && !marketplace) {

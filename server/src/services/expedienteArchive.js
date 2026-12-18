@@ -12,6 +12,14 @@ const DOC_KEYS = [
   'certificado',
   'rif',
   'pasaporte',
+  'embarcacion',
+  'renave',
+  'navegabilidad',
+  'acta_constitutiva',
+  'cedula_rep_legal',
+  'recibo_servicio',
+  'referencia_bancaria',
+  'declaracion_islr',
 ];
 
 function onlyDigits(v) {
@@ -58,19 +66,34 @@ function buildNomenclatura(emission) {
 
 /**
  * @param {object} documents
+ * @param {object} [recaudosAdicionales]
  * @returns {Array<{ url: string, docType: string, name?: string }>}
  */
-function filesFromDocuments(documents) {
-  if (!documents || typeof documents !== 'object') return [];
+function filesFromDocuments(documents, recaudosAdicionales) {
+  const docs = documents && typeof documents === 'object' ? documents : {};
+  const extra = recaudosAdicionales && typeof recaudosAdicionales === 'object' ? recaudosAdicionales : {};
   const out = [];
+  const seen = new Set();
   for (const key of DOC_KEYS) {
-    const url = documents[key]?.file?.url;
-    if (!url) continue;
-    out.push({
-      url,
-      docType: key,
-      name: documents[key]?.file?.name,
-    });
+    const docUrl = docs[key]?.file?.url;
+    if (docUrl) {
+      out.push({
+        url: docUrl,
+        docType: key,
+        name: docs[key]?.file?.name,
+      });
+      seen.add(key);
+      continue;
+    }
+    const extraUrl = extra[key]?.url;
+    if (extraUrl && !seen.has(key)) {
+      out.push({
+        url: extraUrl,
+        docType: key,
+        name: extra[key]?.name,
+      });
+      seen.add(key);
+    }
   }
   return out;
 }
@@ -91,7 +114,10 @@ async function archiveExpedienteAfterEmit(args) {
   const ocrBase = String(process.env.OCR_API_URL || 'http://127.0.0.1:4001').replace(/\/$/, '');
   const cedula = resolveTitularCedula(args.state, args.producto);
   const nomenclatura = buildNomenclatura(args.emission);
-  const files = filesFromDocuments(args.state?.documents);
+  const files = filesFromDocuments(
+    args.state?.documents,
+    args.state?.patrimoniales?.recaudosAdicionales,
+  );
   const empresaNombre = String(args.empresaNombre || '').trim();
 
   if (!cedula) {

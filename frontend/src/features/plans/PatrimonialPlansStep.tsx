@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useWizardStore } from '../../store/wizardStore';
 import {
   Check, Star, Shield, ChevronDown, ShieldCheck,
   Loader2, AlertTriangle, Building2, CalendarClock, UserCheck,
+  Upload, FileCheck2, FileText, Ship,
 } from 'lucide-react';
-import type { Plan } from '../../types';
+import type { Plan, RecaudoAdicionalDocKey } from '../../types';
 import {
   patrimonialApi,
   resolveSsoCramo,
@@ -23,6 +24,13 @@ import {
 import { getProductConfig } from '../../lib/product';
 import { AnimatedCounter } from '../../components/ui/AnimatedCounter';
 import { toast } from '../../store/toastStore';
+import {
+  EMBARCACIONES_RECAUDOS_MAYOR_200,
+  filterEmbarcacionesPlansByUso,
+  requiresEmbarcacionesExtraDocs,
+  resolveEmbarcacionUsoCategoria,
+} from '../../lib/embarcaciones-plans';
+import { uploadEmbarcacionRecaudo } from '../../lib/embarcaciones-recaudos-api';
 
 /** Convierte un PlanRcv de la API al tipo Plan del wizard. */
 function apiPlanToWizardPlan(p: PlanRcv): Plan {
@@ -126,6 +134,56 @@ export function PatrimonialPlansStep() {
 
   const [apiFrecuencias, setApiFrecuencias] = useState<CatalogItem[]>([]);
   const [frecLoading, setFrecLoading] = useState(false);
+
+  const [recaudoStatus, setRecaudoStatus] = useState<
+    Partial<Record<RecaudoAdicionalDocKey, { status: 'idle' | 'uploading' | 'error'; error?: string }>>
+  >({});
+
+  const embarcacionUso = patrimoniales?.embarcacion?.uso;
+  const embarcacionUsoCategoria = esEmbarcacion
+    ? resolveEmbarcacionUsoCategoria(embarcacionUso)
+    : null;
+  const visiblePlans = useMemo(
+    () => (esEmbarcacion ? filterEmbarcacionesPlansByUso(apiPlans, embarcacionUso) : apiPlans),
+    [esEmbarcacion, apiPlans, embarcacionUso],
+  );
+
+  useEffect(() => {
+    if (!esEmbarcacion || !selectedPlan?.cplan || visiblePlans.length === 0) return;
+    const belongs = visiblePlans.some((p) => p.cplan === selectedPlan.cplan);
+    if (!belongs) {
+      setSelectedPlan(null);
+    }
+  }, [esEmbarcacion, selectedPlan?.cplan, visiblePlans, setSelectedPlan]);
+
+  const handleUploadRecaudo = async (
+    key: RecaudoAdicionalDocKey,
+    label: string,
+    file: File,
+  ) => {
+    setRecaudoStatus((prev) => ({ ...prev, [key]: { status: 'uploading' } }));
+    try {
+      const snap = useWizardStore.getState();
+      const cedulaTitular =
+        snap.sameInsured === false && snap.asegurado?.identificacion
+          ? snap.asegurado.identificacion
+          : snap.tomador?.identificacion;
+      const uploaded = await uploadEmbarcacionRecaudo(file, key, cedulaTitular);
+      const store = useWizardStore.getState();
+      store.setPatrimoniales({
+        recaudosAdicionales: {
+          ...(store.patrimoniales?.recaudosAdicionales || {}),
+          [key]: uploaded,
+        },
+      });
+      setRecaudoStatus((prev) => ({ ...prev, [key]: { status: 'idle' } }));
+      toast.success('Documento cargado', `${label} adjuntado correctamente.`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'No se pudo cargar el documento.';
+      setRecaudoStatus((prev) => ({ ...prev, [key]: { status: 'error', error: msg } }));
+      toast.error('Error al subir recaudo', msg);
+    }
+  };
 
   const activeFrecuencia = rcv?.frecuencia || 'A';
 
@@ -248,6 +306,7 @@ export function PatrimonialPlansStep() {
   const isLoadingQuote = quoteState === 'loading';
   const hasRealQuote = quoteState === 'ready' && Boolean(quote);
   const annualUsd = hasRealQuote ? quote!.mprimaext : 0;
+  const showExtraRecaudos = hasRealQuote && requiresEmbarcacionesExtraDocs(esEmbarcacion, annualUsd);
 
   return (
     <div className="animate-fade-in space-y-6">
@@ -255,15 +314,27 @@ export function PatrimonialPlansStep() {
         <p className="text-slate-500 text-sm leading-relaxed max-w-md">
           Selecciona el plan patrimonial para asegurar el bien o inmueble.
         </p>
-        {patrimoniales?.datosBien && (
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-bold text-indigo-700">
-            <Building2 size={11} />
-            <span className="truncate max-w-[200px]">
-              {patrimoniales.datosBien}
-              {patrimoniales.tipo && ` · ${patrimoniales.tipo}`}
+        <div className="flex items-center gap-2 flex-wrap">
+          {embarcacionUsoCategoria && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-sky-50 border border-sky-200 text-xs font-bold text-sky-700">
+              <Ship size={11} />
+              <span>
+                {embarcacionUsoCategoria === 'recreo'
+                  ? 'Planes de Uso Recreo'
+                  : 'Planes de Uso Comercial'}
+              </span>
             </span>
-          </span>
-        )}
+          )}
+          {patrimoniales?.datosBien && (
+            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-bold text-indigo-700">
+              <Building2 size={11} />
+              <span className="truncate max-w-[200px]">
+                {patrimoniales.datosBien}
+                {patrimoniales.tipo && ` · ${patrimoniales.tipo}`}
+              </span>
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Selector de Productor (Backoffice Sis2000 - solo para roles no-productor) */}
@@ -319,11 +390,11 @@ export function PatrimonialPlansStep() {
             <select
               value={selectedPlan?.cplan ?? ''}
               onChange={(e) => {
-                const found = apiPlans.find((p) => p.cplan === e.target.value);
+                const found = visiblePlans.find((p) => p.cplan === e.target.value);
                 if (found) setCategory(found.name);
                 setSelectedPlan(found ?? null);
               }}
-              disabled={plansLoading || apiPlans.length === 0}
+              disabled={plansLoading || visiblePlans.length === 0}
               className="w-full pl-14 pr-10 py-3.5 rounded-xl border-2 border-slate-200 bg-white text-sm font-bold text-slate-900 appearance-none cursor-pointer hover:border-indigo-300 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100 transition-all disabled:opacity-50 disabled:cursor-not-allowed disabled:bg-slate-50"
             >
               {plansLoading ? (
@@ -332,12 +403,12 @@ export function PatrimonialPlansStep() {
                 <option value="">Selecciona un productor primero</option>
               ) : plansError ? (
                 <option value="">Error al cargar planes</option>
-              ) : apiPlans.length === 0 ? (
+              ) : visiblePlans.length === 0 ? (
                 <option value="">Sin planes disponibles</option>
               ) : (
                 <>
                   <option value="" disabled>— Elige un plan —</option>
-                  {apiPlans.map((p) => (
+                  {visiblePlans.map((p) => (
                     <option key={p.cplan} value={p.cplan ?? ''}>{p.name}</option>
                   ))}
                 </>
@@ -491,6 +562,106 @@ export function PatrimonialPlansStep() {
                 : 'Elige un plan en el selector para ver la cotización.'}
           </p>
         </div>
+      )}
+
+      {/* Documentación adicional requerida cuando prima anual > USD 200 (Embarcaciones) */}
+      {showExtraRecaudos && (
+        <section className="rounded-2xl border-2 border-amber-200 bg-amber-50/60 p-4 sm:p-5 shadow-sm space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-700 grid place-items-center shrink-0">
+              <FileText size={18} />
+            </div>
+            <div className="min-w-0">
+              <h4 className="text-sm font-black text-amber-950">
+                Documentación adicional requerida (Prima &gt; USD 200)
+              </h4>
+              <p className="text-xs text-amber-800/90 mt-0.5 leading-relaxed">
+                Por superar el umbral de USD 200 de prima anual, adjunta los siguientes 3 recaudos en formato JPG, PNG o PDF para poder continuar.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3">
+            {EMBARCACIONES_RECAUDOS_MAYOR_200.map((slot) => {
+              const uploaded = patrimoniales?.recaudosAdicionales?.[slot.key];
+              const slotState = recaudoStatus[slot.key];
+              const isUploading = slotState?.status === 'uploading';
+              const hasFile = Boolean(uploaded?.url);
+              const hasError = slotState?.status === 'error';
+
+              return (
+                <div
+                  key={slot.key}
+                  className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 p-3.5 rounded-xl bg-white border border-amber-200/80"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-xs font-bold text-slate-900">{slot.label}</span>
+                      {hasFile && !isUploading && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[0.65rem] font-bold text-emerald-700">
+                          <FileCheck2 size={11} />
+                          Cargado
+                        </span>
+                      )}
+                      {isUploading && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[0.65rem] font-bold text-indigo-700">
+                          <Loader2 size={11} className="animate-spin" />
+                          Subiendo…
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[0.72rem] text-slate-500 mt-0.5">{slot.description}</p>
+                    {hasFile && uploaded?.name && (
+                      <p className="text-[0.7rem] font-semibold text-emerald-700 mt-1 truncate">
+                        {uploaded.name}
+                      </p>
+                    )}
+                    {hasError && slotState?.error && (
+                      <p className="text-[0.7rem] font-semibold text-rose-600 mt-1">
+                        Error: {slotState.error}
+                      </p>
+                    )}
+                  </div>
+
+                  <label
+                    className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition-all shrink-0 ${
+                      isUploading
+                        ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                        : hasFile
+                          ? 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50 cursor-pointer'
+                          : 'bg-indigo-600 text-white border-indigo-600 hover:bg-indigo-700 cursor-pointer'
+                    }`}
+                  >
+                    {isUploading ? (
+                      <>
+                        <Loader2 size={13} className="animate-spin" />
+                        <span>Subiendo…</span>
+                      </>
+                    ) : (
+                      <>
+                        <Upload size={13} />
+                        <span>{hasFile ? 'Cambiar' : 'Adjuntar'}</span>
+                      </>
+                    )}
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,application/pdf"
+                      disabled={isUploading}
+                      className="sr-only"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (file) {
+                          void handleUploadRecaudo(slot.key, slot.label, file);
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
     </div>
   );

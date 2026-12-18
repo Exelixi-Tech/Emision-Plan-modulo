@@ -14,11 +14,27 @@ export type { DiligenciaState, TipoDiligencia } from '../lib/diligencia';
 /** Producto de seguro que se está suscribiendo en el flujo. */
 export type ProductId = 'rcv' | 'funerario' | 'patrimoniales' | 'combinado_familiar' | 'proveedor' | 'vida' | 'ap' | 'ap79';
 
+export type RecaudoAdicionalDocKey =
+  | 'recibo_servicio'
+  | 'referencia_bancaria'
+  | 'declaracion_islr';
+
+export interface RecaudoAdicionalFile {
+  id?: string;
+  name: string;
+  size?: number;
+  mimeType?: string;
+  url: string;
+  hash?: string;
+}
+
 export interface PatrimonialesData {
   observacion?: string;
   datosBien: string;
   tipo: string;
   descripcion: string;
+  embarcacion?: Partial<Record<string, string>>;
+  recaudosAdicionales?: Partial<Record<RecaudoAdicionalDocKey, RecaudoAdicionalFile>>;
 }
 
 export type BienData = PatrimonialesData;
