@@ -238,7 +238,12 @@ test('mapper: vigencia vencida se corre a hoy con el mismo plazo', () => {
 
 // ── Rutas ────────────────────────────────────────────────────────────────────
 
-function setupApp({ metadata, cotizacion, emitImpl, calls }) {
+function setupApp({ metadata, cotizacion, emitImpl, calls, verifyImpl }) {
+  const pagos = require('../src/services/pagosVerifyClient');
+  pagos.verificarPago = async (args) => {
+    (calls.verify ||= []).push(args);
+    return verifyImpl ? verifyImpl(args) : { ok: true };
+  };
   const client = require('../src/services/rcvCotizacionClient');
   const nest = require('../src/services/nestApiClient');
   const collection = require('../src/services/collectionAfterPayment');
@@ -407,7 +412,7 @@ test('flujo completo: vista → checkout (1er recibo) → emisión post-pago con
       rcv: { frecuencia: 'M', ndias: 30, cotizacionRcv: { ticket, cproces: '4512345', opcion: 1 } },
       quote: { ...checkout.body.quote, ptasa: 1 }, // tasa manipulada: no se usa
       paymentVerified: true,
-      paymentCapture: { reference: '123456', amount: 10990.42 },
+      paymentCapture: { method: 'mobile', reference: '123456', amount: 10990.42 },
     };
 
     // Frecuencia distinta a la cobrada.
@@ -482,7 +487,7 @@ test('token de Pagos sin cotizacionID: emite con el comprobante; token con otra 
     ...clientState(),
     rcv: { frecuencia: 'A', cotizacionRcv: { ticket } },
     paymentVerified: true,
-    paymentCapture: { reference: '123456' },
+    paymentCapture: { method: 'mobile', reference: '123456' },
   };
   let app = setupApp({ metadata: { cproductor: '80080' }, cotizacion: cotizacionMock(), calls });
   try {
@@ -519,7 +524,7 @@ test('errores del SP (400 con code) se devuelven con texto claro', async () => {
     try {
       const ticket = lib.signTicket({ cproces: '4512345', opcion: 1, frecuencia: 'A', primaUsd: 120.5 });
       const res = await call('POST', '/api/policies/emit', {
-        state: { ...clientState(), rcv: { frecuencia: 'A', cotizacionRcv: { ticket } }, paymentVerified: true },
+        state: { ...clientState(), rcv: { frecuencia: 'A', cotizacionRcv: { ticket } }, paymentVerified: true, paymentCapture: { method: 'mobile', reference: '123456' } },
       });
       assert.equal(res.status, 400);
       assert.equal(res.body.code, code);
@@ -541,5 +546,70 @@ test('token con cotizacionID pero state sin comprobante: no cae a la emisión de
     assert.equal(calls.emit.length, 0);
   } finally {
     close();
+  }
+});
+
+test('pago: se verifica contra Pagos con el monto del servidor; si Pagos lo rechaza no se emite', async () => {
+  const ticket = lib.signTicket({ cproces: '4512345', opcion: 1, frecuencia: 'A', primaUsd: 120.5 });
+  const state = {
+    ...clientState(),
+    rcv: { frecuencia: 'A', cotizacionRcv: { ticket } },
+    paymentVerified: true,
+    paymentCapture: { method: 'otp', transactionId: 'TX1', amount: 1 },
+  };
+  let calls = newCalls();
+  let app = setupApp({ metadata: { cotizacionID: '4512345' }, cotizacion: cotizacionMock(), calls });
+  try {
+    const ok = await app.call('POST', '/api/policies/emit', { state });
+    assert.equal(ok.status, 201);
+    assert.equal(calls.verify.length, 1);
+    assert.equal(calls.verify[0].receiptKey, 'cotizacion:4512345');
+    assert.equal(calls.verify[0].payment.transactionId, 'TX1');
+    // El monto esperado lo calcula el servidor, no el que dice el navegador (amount: 1).
+    assert.ok(calls.verify[0].expectedAmountVes > 1);
+  } finally {
+    app.close();
+  }
+  calls = newCalls();
+  app = setupApp({
+    metadata: { cotizacionID: '4512345' }, cotizacion: cotizacionMock(), calls,
+    verifyImpl: () => ({ ok: false, code: 'PAYMENT_AMOUNT_MISMATCH', message: 'monto', httpStatus: 402 }),
+  });
+  try {
+    const r = await app.call('POST', '/api/policies/emit', { state });
+    assert.equal(r.status, 402);
+    assert.equal(r.body.code, 'PAYMENT_AMOUNT_MISMATCH');
+    assert.equal(calls.emit.length, 0);
+  } finally {
+    app.close();
+  }
+});
+
+test('pago: paymentVerified sin método verificable (o sin captura) no emite con cobro', async () => {
+  const ticket = lib.signTicket({ cproces: '4512345', opcion: 1, frecuencia: 'A', primaUsd: 120.5 });
+  const base = { ...clientState(), rcv: { frecuencia: 'A', cotizacionRcv: { ticket } }, paymentVerified: true };
+  for (const paymentCapture of [undefined, { reference: 'X' }, { method: 'transfer', reference: 'X' }, { method: 'domiciliacion' }]) {
+    // Sin permiso de emitir pendiente: 402 y nada se emite.
+    let calls = newCalls();
+    let app = setupApp({ metadata: { cotizacionID: '4512345' }, cotizacion: cotizacionMock(), calls });
+    try {
+      const r = await app.call('POST', '/api/policies/emit', { state: { ...base, paymentCapture } });
+      assert.equal(r.status, 402, JSON.stringify(paymentCapture));
+      assert.equal(r.body.code, 'PAGO_NO_VERIFICABLE');
+      assert.equal(calls.emit.length, 0);
+      assert.equal((calls.verify || []).length, 0);
+    } finally {
+      app.close();
+    }
+    // Con permiso (admin): emite como pendiente, sin cobro y sin consultar a Pagos.
+    calls = newCalls();
+    app = setupApp({ metadata: { cotizacionID: '4512345', crol: '1' }, cotizacion: cotizacionMock(), calls });
+    try {
+      const r = await app.call('POST', '/api/policies/emit', { state: { ...base, paymentCapture } });
+      assert.equal(r.status, 201, JSON.stringify(paymentCapture));
+      assert.equal((calls.verify || []).length, 0);
+    } finally {
+      app.close();
+    }
   }
 });

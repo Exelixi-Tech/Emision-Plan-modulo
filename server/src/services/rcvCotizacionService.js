@@ -11,6 +11,7 @@ const { validateEmissionPayload } = require('./policyValidator');
 const { buildCotizacionEmission, buildCotizacionState } = require('./rcvCotizacionMapper');
 const { _internal: { todayYmd } } = require('./policyMapper');
 const lib = require('../lib/rcvCotizacion');
+const pagos = require('./pagosVerifyClient');
 
 class CotizacionFlowError extends Error {
   constructor(code, message, httpStatus = 400, extra = {}) {
@@ -231,6 +232,39 @@ function publicUrl(url) {
 }
 
 /**
+ * Decide qué se hace con el pago que dice el navegador:
+ *  - sin `paymentVerified`: emisión pendiente (ya validada arriba), sin cobro;
+ *  - método que Pagos puede comprobar (OTP, pago móvil): se verifica contra Pagos (aprobado, monto, referencia sin reusar);
+ *  - otro método (transferencia, domiciliación): no se puede comprobar aquí; solo emite como pendiente quien puede
+ *    hacerlo (se descarta el cobro), el resto recibe 402.
+ * @returns {Promise<object>} state a usar en la emisión (con el pago descartado si pasó a pendiente)
+ */
+async function resolverPago({ state, ticket, montos, tokenMetadata }) {
+  if (state?.paymentVerified !== true) return state;
+  const capture = state.paymentCapture && typeof state.paymentCapture === 'object' ? state.paymentCapture : null;
+  const metodo = String(capture?.method || '').trim();
+
+  if (!capture || !pagos.METODOS_VERIFICABLES.has(metodo)) {
+    if (lib.puedeEmitirPendiente(tokenMetadata)) {
+      return { ...state, paymentVerified: false, paymentCapture: null };
+    }
+    throw new CotizacionFlowError(
+      'PAGO_NO_VERIFICABLE',
+      'Este medio de pago no se puede comprobar automáticamente. La póliza se emite cuando se confirme el pago.',
+      402,
+    );
+  }
+
+  const check = await pagos.verificarPago({
+    payment: capture,
+    expectedAmountVes: montos.primerVes,
+    receiptKey: `cotizacion:${ticket.cproces}`,
+  });
+  if (!check.ok) throw new CotizacionFlowError(check.code, check.message, check.httpStatus);
+  return state;
+}
+
+/**
  * Emisión post-pago. `state` = el que Pagos manda a /policies/emit (con metadataCanal ya fusionada).
  * @returns resultado con la misma forma que policyService.quoteAndEmit (para la misma respuesta HTTP).
  */
@@ -259,6 +293,12 @@ async function emitirDesdeCotizacion({ tokenCproces, state, tokenMetadata }) {
 
   // Tasa del día desde el server (como el RCV de siempre, que recotiza al emitir); nunca la del navegador.
   const ptasa = await client.getTasaBcv(todayYmd());
+  const { annualUsd, rcvBasicoUsd } = lib.resumenOpcion(opcion);
+  const montos = lib.computePrimerRecibo({ annualUsd, rcvBasicoUsd, frecuencia, ptasa });
+
+  // El pago se comprueba contra Pagos (servidor a servidor); `paymentVerified` del navegador no vale por sí solo.
+  state = await resolverPago({ state, ticket, montos, tokenMetadata });
+
   const { payload, body, metadata } = buildCotizacionEmission({
     cotizacion,
     opcion,
@@ -287,8 +327,6 @@ async function emitirDesdeCotizacion({ tokenCproces, state, tokenMetadata }) {
     throw mapEmitError(err, { internalPolicyId: metadata.internalPolicyId });
   }
 
-  const { annualUsd, rcvBasicoUsd } = lib.resumenOpcion(opcion);
-  const montos = lib.computePrimerRecibo({ annualUsd, rcvBasicoUsd, frecuencia, ptasa });
   let url_ingreso_caja;
   if (emission.cnrecibo) {
     url_ingreso_caja = await resolveIngresoCajaAfterPayment(state, {
