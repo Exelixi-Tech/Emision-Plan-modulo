@@ -16,6 +16,7 @@ const { resolveNedadAsegurado } = personasMapper;
 const { assertPersonasCanEmit } = require('../services/assertPersonasCanEmit');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
 const { registrarPendiente } = require('../services/postEmisionPendiente');
+const { enviarCorreoPolizaPersonas } = require('../services/correoPolizaPersonas');
 const {
   recordFuneralEmissionFlexible,
 } = require('../services/nexusFuneralSubmission');
@@ -721,6 +722,9 @@ router.post('/emision', async (req, res) => {
         cnrecibo: emitted.cnrecibo,
       });
     }
+
+    // Planes con anexo (iTop R-095690, ej. Vida CAPRE): cuadro + anexo por correo al pagar. No bloquea la emisión.
+    void enviarCorreoPolizaPersonas({ state, emitted, urlIngresoCaja: url_ingreso_caja });
 
     const emissionRecord = {
       cnpoliza: emitted.cnpoliza,
