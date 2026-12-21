@@ -389,3 +389,4 @@ function _send(res, err, stage) {
 }
 
 module.exports = router;
+module.exports.withNexusMetadata = withNexusMetadata;
