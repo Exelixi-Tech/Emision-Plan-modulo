@@ -6,7 +6,6 @@
  */
 const crypto = require('crypto');
 const express = require('express');
-const jwt = require('jsonwebtoken');
 const emisionRoutes = require('./emision');
 const personasRoutes = require('./personas');
 const patrimonialRoutes = require('./patrimonial');
@@ -45,33 +44,6 @@ function round2(n) {
   return Math.round(Number(n) * 100) / 100;
 }
 
-function getDeferredVerifySecrets() {
-  return [
-    ...new Set(
-      [
-        process.env.TENANT_TOKEN_SECRET,
-        process.env.NEXUS_JWT_SECRET,
-        process.env.JWT_SECRET,
-      ]
-        .map((s) => (typeof s === 'string' ? s.trim() : ''))
-        .filter(Boolean),
-    ),
-  ];
-}
-
-function verifyAnyTenantJwt(token) {
-  const secrets = getDeferredVerifySecrets();
-  let lastErr;
-  for (const secret of secrets) {
-    try {
-      return jwt.verify(token, secret, { ignoreExpiration: true });
-    } catch (err) {
-      lastErr = err;
-    }
-  }
-  throw lastErr || new Error('NEXUS_TOKEN_INVALID');
-}
-
 function timingSafeSecretMatch(provided, expected) {
   if (!provided || !expected) return false;
   const a = Buffer.from(String(provided));
@@ -81,66 +53,24 @@ function timingSafeSecretMatch(provided, expected) {
 }
 
 /**
- * Auth dedicada para `POST /api/payment-links/notify`:
- * acepta secreto compartido `x-deferred-notify-secret`, JWT `tenant_access` de cualquier
- * submódulo (p.ej. Pagos) o proxy interno local 127.0.0.1.
+ * Auth estricta (fail-closed) para `POST /api/payment-links/notify`:
+ * exige únicamente el secreto compartido `x-deferred-notify-secret`
+ * (`DEFERRED_NOTIFY_SECRET`) comparado en tiempo constante.
+ * Si falta la variable, el endpoint permanece cerrado (503).
  */
 function deferredNotifyAuth(req, res, next) {
   const expectedSecret = String(process.env.DEFERRED_NOTIFY_SECRET || '').trim();
-  const providedSecret = req.headers['x-deferred-notify-secret'];
-  if (expectedSecret && timingSafeSecretMatch(providedSecret, expectedSecret)) {
-    return next();
+  if (!expectedSecret) {
+    return res.status(503).json({
+      success: false,
+      code: 'DEFERRED_NOTIFY_MISCONFIGURED',
+      message: 'DEFERRED_NOTIFY_SECRET no está configurado en el servidor.',
+    });
   }
 
-  const rawAuth = req.headers.authorization || req.headers['x-nexus-token'];
-  const token = rawAuth && typeof rawAuth === 'string'
-    ? rawAuth.replace(/^Bearer\s+/i, '').trim()
-    : null;
-
-  if (process.env.NEXUS_AUTH_ENABLED !== 'true') {
-    if (token) {
-      try {
-        const decoded = jwt.decode(token);
-        if (decoded && typeof decoded === 'object') {
-          req.empresa = { id: decoded.empresaId || 1 };
-          req.submoduloId = decoded.submoduloId;
-          req.nexusMetadata = decoded.metadata || {};
-          req.nexusToken = token;
-        }
-      } catch { /* ignore */ }
-    }
-    return next();
-  }
-
-  if (token) {
-    try {
-      const payload = verifyAnyTenantJwt(token);
-      if (payload?.type !== 'tenant_access' || !payload.empresaId || !payload.submoduloId) {
-        return res.status(401).json({
-          success: false,
-          code: 'DEFERRED_NOTIFY_INVALID_TOKEN',
-          message: 'Token inválido para notificar pago diferido.',
-        });
-      }
-      req.empresa = {
-        id: payload.empresaId,
-        nombre: typeof payload.empresaNombre === 'string' ? payload.empresaNombre : undefined,
-      };
-      req.submoduloId = payload.submoduloId;
-      req.nexusToken = token;
-      req.nexusMetadata = payload.metadata || {};
-      return next();
-    } catch {
-      return res.status(401).json({
-        success: false,
-        code: 'DEFERRED_NOTIFY_INVALID_TOKEN',
-        message: 'Token inválido o expirado para notificar pago diferido.',
-      });
-    }
-  }
-
-  const remoteAddr = req.socket?.remoteAddress ?? req.connection?.remoteAddress ?? '';
-  if (remoteAddr === '127.0.0.1' || remoteAddr === '::ffff:127.0.0.1') {
+  const rawProvided = req.headers['x-deferred-notify-secret'];
+  const providedSecret = typeof rawProvided === 'string' ? rawProvided.trim() : '';
+  if (providedSecret && timingSafeSecretMatch(providedSecret, expectedSecret)) {
     return next();
   }
 

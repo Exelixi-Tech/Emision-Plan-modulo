@@ -189,6 +189,20 @@ function resolveHealthCramo(opts, meta) {
   return parseInt(process.env.LAMUNDIAL_RAMO_PERSON, 10) || 9;
 }
 
+/**
+ * Producto con el que se elige el cuestionario. Misma regla que FuneralPlansApp
+ * (questionnaireForPlan): si el SSO trae un nombre de producto que no es funerario y el
+ * cproducto viene vacío o es 57, el producto no está identificado ('otro') y no hereda el
+ * cuestionario de funerario. Así el cliente, la solicitud y la emisión puntúan igual.
+ */
+function cproductoEfectivo(meta, fallback) {
+  const label = String(meta?.xproducto ?? '').toLowerCase();
+  // Un cproducto vacío ('') cuenta como ausente: se usa el respaldo (el del plan o el que usó el cliente).
+  const cproducto = String(meta?.cproducto ?? '').trim() || String(fallback ?? '').trim();
+  if (label && !label.includes('funer') && (!cproducto || cproducto === '57')) return 'otro';
+  return cproducto;
+}
+
 async function resolveQuestionsForPlan(cplan, opts = {}) {
   const { resolveCanalKey, pickHealthQuestionsForCanal } = require('../lib/canalKey');
   // Como RCV: la config es por empresa del JWT; canal opcional; fallback default.
@@ -208,14 +222,18 @@ async function resolveQuestionsForPlan(cplan, opts = {}) {
     scoringRulesStoredForRamo,
   } = require('./healthQuestionsByRamo');
   const prod = String(opts.cproducto ?? meta?.cproducto ?? '').trim();
-  // Preguntas solo por producto del SSO (76 vida, 78/79 AP, 57 funerario). Otro producto
-  // (4 en 1, salud, combinado…) no hereda el cuestionario por el ramo de su plan.
+  // Preguntas solo por producto del SSO (76 vida, 78/79 AP, 14/15 salud, 51 combinado familiar,
+  // 57 funerario). Otro producto (4 en 1…) no hereda el cuestionario por el ramo de su plan.
   // Sin producto en el SSO se usa el ramo, como antes.
   const byProducto = catalogForProducto(prod);
   const cramo = byProducto ? byProducto.cramo : resolveHealthCramo(opts, meta);
   const consulted = byProducto || (prod ? null : catalogForConsultedRamo(cramo));
   const ramoDirecto =
-    consulted && (consulted.kind === 'ap' || consulted.kind === 'vida' || consulted.kind === 'salud');
+    consulted &&
+    (consulted.kind === 'ap' ||
+      consulted.kind === 'vida' ||
+      consulted.kind === 'salud' ||
+      consulted.kind === 'combinado');
   const funerarioDeEsteProducto =
     consulted?.kind === 'funerario' && (!prod || Boolean(byProducto));
 
@@ -370,4 +388,5 @@ module.exports = {
   filterQuestionsForPlan,
   stripOrphanShowIf,
   resolveQuestionsForPlan,
+  cproductoEfectivo,
 };

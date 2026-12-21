@@ -102,6 +102,7 @@ test('sendCuotaPendienteEmail & sendPagoRecibidoEmail send dynamic templates and
       SENDGRID_TEMPLATE_CUOTA_PENDIENTE_ID: 'd-cuota-pendiente',
       SENDGRID_TEMPLATE_PAGO_RECIBIDO_ID: 'd-pago-recibido',
       MAIL_REDIRECT: undefined,
+      NODE_ENV: undefined,
     },
     async () => {
       const r1 = await sendCuotaPendienteEmail({
@@ -159,6 +160,22 @@ test('sendCuotaPendienteEmail & sendPagoRecibidoEmail send dynamic templates and
       assert.equal(sentMessages[1].dynamicTemplateData.poliza, 'C-6-1697');
       assert.equal(sentMessages[1].dynamicTemplateData.urlPoliza, 'https://qaapi.lamundialdeseguros.com/sis2000/poliza/C-6-1697/2026/10/');
       assert.equal(sentMessages[1].dynamicTemplateData.urlIngresoCaja, 'https://qaapi.lamundialdeseguros.com/sis2000/ingreso_caja/25251/');
+
+      // En producción MAIL_REDIRECT se ignora para no desviar correos de asegurados reales
+      process.env.NODE_ENV = 'production';
+      const r3 = await sendPagoRecibidoEmail({
+        toEmail: 'asegurado-real@correo.com',
+        insuredName: 'María Pérez',
+        cnrecibo: 'LM-987654',
+        cnpoliza: 'C-6-1697',
+        amountUsd: 25.5,
+        paidDate: '2026-12-15',
+        mailClient: fakeMailClient,
+      });
+      assert.equal(r3.sent, true);
+      assert.equal(r3.to, 'asegurado-real@correo.com');
+      assert.equal(r3.redirected, undefined);
+      assert.equal(sentMessages[2].to, 'asegurado-real@correo.com');
     },
   );
 });

@@ -98,6 +98,9 @@ app.listen(PORT, () => {
   console.log(`[modulo-emision] LAMUNDIAL_EMISSION_APIKEY=${(process.env.LAMUNDIAL_EMISSION_APIKEY || process.env.LAMUNDIAL_APIKEY) ? 'configurada' : 'NO CONFIGURADA'}`);
   console.log(`[modulo-emision] LAMUNDIAL_BASIC_AUTH=${process.env.LAMUNDIAL_BASIC_AUTH ? 'configurada' : 'NO CONFIGURADA'}`);
   console.log(`[modulo-emision] Swagger UI → http://localhost:${PORT}/docs`);
+  if (process.env.NODE_ENV === 'production' && !String(process.env.DEFERRED_NOTIFY_SECRET || '').trim()) {
+    console.error('[modulo-emision] ADVERTENCIA: DEFERRED_NOTIFY_SECRET no configurado en producción; POST /api/payment-links/notify responderá 503.');
+  }
 
   // Fase 2: reintento automático del cobro de recibos pendientes (step cobro_error).
   // Gate POST_EMISION_REINTENTO; intervalo POST_EMISION_REINTENTO_INTERVAL_MS (def. 5 min).

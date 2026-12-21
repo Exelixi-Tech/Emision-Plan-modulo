@@ -738,7 +738,7 @@ test('POST /api/payment-links/notify activates receipt in Sis2000, sends Meta Wh
   }
 });
 
-test('deferredNotifyAuth accepts Pagos tenant JWT and shared secret when NEXUS_AUTH_ENABLED=true', () => {
+test('deferredNotifyAuth enforces DEFERRED_NOTIFY_SECRET strictly (fail-closed)', async () => {
   const jwt = require('jsonwebtoken');
   const { deferredNotifyAuth } = require('../src/routes/paymentLinks');
 
@@ -766,24 +766,91 @@ test('deferredNotifyAuth accepts Pagos tenant JWT and shared secret when NEXUS_A
       deferredNotifyAuth(req, res, () => resolve({ nextCalled: true, req, res }));
     });
 
-    return Promise.all([
-      runAuth({ authorization: `Bearer ${pagosToken}` }).then((r) => {
-        assert.equal(r.nextCalled, true);
-        assert.equal(r.req.empresa.id, 12);
-        assert.equal(r.req.submoduloId, 40);
-      }),
-      runAuth({ 'x-deferred-notify-secret': 'shared-deferred-secret' }).then((r) => {
-        assert.equal(r.nextCalled, true);
-      }),
-      runAuth({}).then((r) => {
-        assert.equal(r.nextCalled, false);
-        assert.equal(r.res.statusCode, 401);
-        assert.equal(r.res.body.code, 'DEFERRED_NOTIFY_UNAUTHORIZED');
-      }),
-    ]);
+    // Secreto compartido correcto -> pasa
+    let r = await runAuth({ 'x-deferred-notify-secret': 'shared-deferred-secret' });
+    assert.equal(r.nextCalled, true);
+
+    // Solo JWT de Pagos -> 401
+    r = await runAuth({ authorization: `Bearer ${pagosToken}` });
+    assert.equal(r.nextCalled, false);
+    assert.equal(r.res.statusCode, 401);
+    assert.equal(r.res.body.code, 'DEFERRED_NOTIFY_UNAUTHORIZED');
+
+    // 127.0.0.1 sin secreto -> 401
+    r = await runAuth({}, '127.0.0.1');
+    assert.equal(r.nextCalled, false);
+    assert.equal(r.res.statusCode, 401);
+
+    // Sin secreto ni token con NEXUS_AUTH_ENABLED=false -> 401
+    process.env.NEXUS_AUTH_ENABLED = 'false';
+    r = await runAuth({ authorization: `Bearer ${pagosToken}` }, '127.0.0.1');
+    assert.equal(r.nextCalled, false);
+    assert.equal(r.res.statusCode, 401);
+
+    // Secreto inválido -> 401
+    r = await runAuth({ 'x-deferred-notify-secret': 'wrong-secret' });
+    assert.equal(r.nextCalled, false);
+    assert.equal(r.res.statusCode, 401);
+
+    // Sin DEFERRED_NOTIFY_SECRET configurado -> 503 fail-closed
+    delete process.env.DEFERRED_NOTIFY_SECRET;
+    r = await runAuth({ 'x-deferred-notify-secret': 'shared-deferred-secret' }, '127.0.0.1');
+    assert.equal(r.nextCalled, false);
+    assert.equal(r.res.statusCode, 503);
+    assert.equal(r.res.body.code, 'DEFERRED_NOTIFY_MISCONFIGURED');
   } finally {
     if (prevEnabled === undefined) delete process.env.NEXUS_AUTH_ENABLED; else process.env.NEXUS_AUTH_ENABLED = prevEnabled;
     if (prevSecret === undefined) delete process.env.TENANT_TOKEN_SECRET; else process.env.TENANT_TOKEN_SECRET = prevSecret;
     if (prevDeferredSecret === undefined) delete process.env.DEFERRED_NOTIFY_SECRET; else process.env.DEFERRED_NOTIFY_SECRET = prevDeferredSecret;
+  }
+});
+
+test('WhatsApp templates refuse QA fallback when NODE_ENV=production and env vars are unset', async () => {
+  const prevEnv = process.env.NODE_ENV;
+  const prevT1 = process.env.WHATSAPP_TEMPLATE_CUOTA_PENDIENTE;
+  const prevT2 = process.env.WHATSAPP_TEMPLATE_PAGO_RECIBIDO;
+  const prevUrl = process.env.URL_RAYMUNDO;
+  const prevTok = process.env.TOKEN_RAYMUNDO;
+  let called = 0;
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.WHATSAPP_TEMPLATE_CUOTA_PENDIENTE;
+    delete process.env.WHATSAPP_TEMPLATE_PAGO_RECIBIDO;
+    process.env.URL_RAYMUNDO = 'https://graph.example/messages';
+    process.env.TOKEN_RAYMUNDO = 'tok';
+
+    const mockHttp = { async post() { called += 1; return { status: 200, data: {} }; } };
+    const r1 = await sendCuotaPendienteWhatsapp({
+      toPhone: '04141234567',
+      insuredName: 'Ana',
+      cnpoliza: 'P-1',
+      amountUsd: 10,
+      dueDate: '2026-12-21',
+      checkoutUrl: 'https://nexus.test/pagos/?sid=1',
+      httpClient: mockHttp,
+    });
+    assert.equal(r1.sent, false);
+    assert.match(r1.error, /WHATSAPP_TEMPLATE_CUOTA_PENDIENTE/);
+
+    const r2 = await sendPagoRecibidoWhatsapp({
+      toPhone: '04141234567',
+      insuredName: 'Ana',
+      cnrecibo: 'R-1',
+      cnpoliza: 'P-1',
+      amountUsd: 10,
+      paidDate: '2026-12-21',
+      urlpoliza: 'https://api.test/poliza/P-1/2026/12/',
+      urlIngresoCaja: 'https://api.test/ingreso_caja/1/',
+      httpClient: mockHttp,
+    });
+    assert.equal(r2.sent, false);
+    assert.match(r2.error, /WHATSAPP_TEMPLATE_PAGO_RECIBIDO/);
+    assert.equal(called, 0);
+  } finally {
+    if (prevEnv === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = prevEnv;
+    if (prevT1 === undefined) delete process.env.WHATSAPP_TEMPLATE_CUOTA_PENDIENTE; else process.env.WHATSAPP_TEMPLATE_CUOTA_PENDIENTE = prevT1;
+    if (prevT2 === undefined) delete process.env.WHATSAPP_TEMPLATE_PAGO_RECIBIDO; else process.env.WHATSAPP_TEMPLATE_PAGO_RECIBIDO = prevT2;
+    if (prevUrl === undefined) delete process.env.URL_RAYMUNDO; else process.env.URL_RAYMUNDO = prevUrl;
+    if (prevTok === undefined) delete process.env.TOKEN_RAYMUNDO; else process.env.TOKEN_RAYMUNDO = prevTok;
   }
 });

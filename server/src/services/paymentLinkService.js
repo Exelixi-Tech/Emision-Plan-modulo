@@ -871,9 +871,15 @@ async function sendCuotaPendienteWhatsapp({
     };
   }
 
-  const templateName = String(
-    process.env.WHATSAPP_TEMPLATE_CUOTA_PENDIENTE || 'poliza_cuota_pendiente_qa',
-  ).trim();
+  const configuredTemplate = String(process.env.WHATSAPP_TEMPLATE_CUOTA_PENDIENTE || '').trim();
+  if (!configuredTemplate && process.env.NODE_ENV === 'production') {
+    return {
+      sent: false,
+      to,
+      error: 'Variable WHATSAPP_TEMPLATE_CUOTA_PENDIENTE no configurada para producción.',
+    };
+  }
+  const templateName = configuredTemplate || 'poliza_cuota_pendiente_qa';
 
   return postMetaWhatsappTemplate({
     to,
@@ -931,9 +937,15 @@ async function sendPagoRecibidoWhatsapp({
     };
   }
 
-  const templateName = String(
-    process.env.WHATSAPP_TEMPLATE_PAGO_RECIBIDO || 'pago_recibido_poliza_qa',
-  ).trim();
+  const configuredTemplate = String(process.env.WHATSAPP_TEMPLATE_PAGO_RECIBIDO || '').trim();
+  if (!configuredTemplate && process.env.NODE_ENV === 'production') {
+    return {
+      sent: false,
+      to,
+      error: 'Variable WHATSAPP_TEMPLATE_PAGO_RECIBIDO no configurada para producción.',
+    };
+  }
+  const templateName = configuredTemplate || 'pago_recibido_poliza_qa';
 
   return postMetaWhatsappTemplate({
     to,

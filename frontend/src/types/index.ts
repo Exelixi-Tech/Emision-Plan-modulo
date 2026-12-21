@@ -141,6 +141,8 @@ export interface Plan {
   sumaAseguradaUnit?: string;
   /** Producto Sis2000 (0, E, E1…) — define reglas de coberturas adicionales */
   cproducto?: string;
+  /** Producto con el que se eligió el cuestionario de salud (incluye 'otro'); no sustituye a cproducto. */
+  cproductoCuestionario?: string;
   /** Opciones "Incluir" del plan (CA, PT, PP…) — paridad SysIP xcober */
   coberturasAdicionales?: PlanCoberturaAdicional[];
   /** Parentescos admitidos por el plan (personas/planes). */
@@ -246,6 +248,9 @@ export interface FuneralData {
   /** Viajero: fechas del viaje (YYYY-MM-DD); definen días, plan y vigencia de la póliza. */
   viajeFdesde?: string;
   viajeFhasta?: string;
+  /** Viajero: destino del viaje (códigos maestados / maciudades, país 58); iTop R-093924. */
+  viajeEstadoDestino?: number;
+  viajeCiudadDestino?: number;
 }
 
 /** Datos del bien asegurado (producto patrimoniales). */

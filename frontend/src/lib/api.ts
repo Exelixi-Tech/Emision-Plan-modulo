@@ -1107,13 +1107,23 @@ export async function submitFuneralPolicyReview(
   }
 }
 
-/** Valida titular/plan en Sis2000 (speeValidatePersonGeneral) antes de enviar al técnico. */
+/** Valida titular/plan (y plan/proveedor en Combinado 51) en el servidor antes de continuar. */
 export async function validateFuneralEmission(payload: {
   state: unknown;
   plan?: string;
-}): Promise<{ success: boolean; validation?: unknown }> {
+}): Promise<{
+  success: boolean;
+  validation?: unknown;
+  authorizedPlan?: unknown;
+  authorizedProveedor?: ProveedorItem;
+}> {
   try {
-    const response = await api.post<{ success: boolean; validation?: unknown }>(
+    const response = await api.post<{
+      success: boolean;
+      validation?: unknown;
+      authorizedPlan?: unknown;
+      authorizedProveedor?: ProveedorItem;
+    }>(
       '/personas/validacion',
       payload,
     );

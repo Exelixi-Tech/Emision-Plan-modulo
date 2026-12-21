@@ -4,18 +4,30 @@
  */
 const express = require('express');
 const { fetchPanelToken } = require('../services/nexusRevisionToken');
+const { evaluatePanelTokenRequest, createRateLimiter } = require('../lib/panelTokenGuard');
+
+const allowRequest = createRateLimiter({ max: Number(process.env.PANEL_TOKEN_RATE_MAX) || 20 });
 
 const router = express.Router();
 
 router.get('/panel-token', async (req, res) => {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  if (!allowRequest(ip)) {
+    return res.status(429).json({ success: false, code: 'PANEL_TOKEN_RATE_LIMITED', message: 'Demasiadas solicitudes.' });
+  }
+  const guard = evaluatePanelTokenRequest({ query: req.query, headers: req.headers });
+  if (!guard.ok) {
+    console.warn(`[revision/panel-token] denegado ${guard.code} ip=${ip}`);
+    return res.status(guard.status).json({ success: false, code: guard.code, message: guard.message });
+  }
   try {
     const panelRaw = String(req.query.panel || 'revision').toLowerCase();
     const panel =
       panelRaw === 'config' || panelRaw === 'preguntas' ? panelRaw : 'revision';
     const data = await fetchPanelToken({
-      empresaId: Number(req.query.empresaId) || 1,
-      producto: String(req.query.producto || 'funerario'),
-      modulo: String(req.query.modulo || 'emision'),
+      empresaId: guard.empresaId,
+      producto: guard.producto,
+      modulo: guard.modulo,
       panel,
     });
     res.json({ success: true, ...data });

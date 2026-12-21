@@ -11,21 +11,14 @@ import {
   saveFuneralHealthAnswers,
   submitFuneralPolicyReview,
   validateFuneralEmission,
-  PolicyEmitError,
   type HealthQuestion,
 } from '../lib/api';
+import { FREC_LABELS, getSessionId, insuredKey, insuredLabel, mapHealthToFuneral } from '../lib/personas-health';
+import { toastPersonasBlocked } from '../features/plans/personasBlockedToast';
 import { EmissionPlanShell } from './EmissionPlanShell';
 import { isFuneralInsuredComplete } from '../features/plans/FuneralInsuredsEditor';
 import { syncTitularFromTomador } from '../lib/funeral-sync';
 import { useDeferredPaymentLink } from '../hooks/useDeferredPaymentLink';
-
-const FREC_LABELS: Record<string, string> = {
-  M: 'Pago mensual',
-  T: 'Pago trimestral',
-  C: 'Pago cuatrimestral',
-  S: 'Pago semestral',
-  A: 'Pago anual',
-};
 
 function questionnaireForPlan(
   planCramo: number | undefined,
@@ -34,7 +27,8 @@ function questionnaireForPlan(
   fallbackCramo: number,
 ): { cramo: number; cproducto: string } {
   const label = String(meta?.xproducto ?? '').toLowerCase();
-  let cproducto = String(meta?.cproducto ?? fallbackCproducto ?? '').trim();
+  // Igual que cproductoEfectivo del servidor: un cproducto vacío ('') cuenta como ausente.
+  let cproducto = String(meta?.cproducto ?? '').trim() || String(fallbackCproducto ?? '').trim();
   if (label && !label.includes('funer') && (!cproducto || cproducto === '57')) {
     cproducto = 'otro';
   }
@@ -46,45 +40,6 @@ function questionnaireForPlan(
   return { cramo, cproducto };
 }
 
-
-function getSessionId(): string {
-  try {
-    return new URLSearchParams(window.location.search).get('sid') || 'standalone';
-  } catch {
-    return 'standalone';
-  }
-}
-
-function insuredKey(person: { tipoDoc?: string; identificacion?: string }, idx: number) {
-  const id = String(person.identificacion ?? '').replace(/\D/g, '');
-  if (id) return `${String(person.tipoDoc || 'V').trim()}-${id}`;
-  return `aseg-${idx}`;
-}
-
-function insuredLabel(person: { nombre?: string; apellido?: string; identificacion?: string }, idx: number) {
-  const name = [person.nombre, person.apellido].filter(Boolean).join(' ').trim();
-  return name || String(person.identificacion || '').trim() || `Asegurado ${idx + 1}`;
-}
-
-/**
- * Como SysIP: los términos solo se exigen si el cuestionario del producto los pregunta.
- * Producto sin pregunta `aceptaTerminos` (ej. Salud Individual) no bloquea en Pagos.
- */
-function mapHealthToFuneral(
-  byInsured: Record<string, Record<string, unknown>>,
-  questions: HealthQuestion[],
-) {
-  const first = Object.values(byInsured)[0] ?? {};
-  const pideTerminos = questions.some((q) => q.id === 'aceptaTerminos');
-  return {
-    diagnosticoEnfermedad: first.diagnosticoEnfermedad === true,
-    descripcionEnfermedad: String(first.descripcionEnfermedad ?? ''),
-    aceptaTerminos: pideTerminos ? first.aceptaTerminos === true : true,
-    healthAnswers: first,
-    healthAnswersByInsured: byInsured,
-    healthQuestionnaireDone: true,
-  };
-}
 
 /**
  * Paso 4 — Funerario únicamente.
@@ -206,31 +161,6 @@ export default function FuneralPlansApp() {
       label: insuredLabel(a, idx),
     }));
 
-  function toastPersonasBlocked(err: unknown) {
-    const code = err instanceof PolicyEmitError ? err.code : '';
-    const msg =
-      err instanceof Error
-        ? err.message
-        : 'Ya existe una póliza activa para este asegurado.';
-    if (code === 'PERSONAS_DUPLICATE' || /póliza vigente|mismo asegurado/i.test(msg)) {
-      toast.warning(
-        'Póliza vigente',
-        'Este asegurado ya tiene una póliza activa. No se envía al técnico ni se continúa al pago.',
-        8000,
-      );
-      return;
-    }
-    if (code === 'HEALTH_BLOCKED') {
-      toast.warning(
-        'Cuestionario de salud',
-        msg || 'Según tus respuestas, la solicitud no puede continuar en línea.',
-        9000,
-      );
-      return;
-    }
-    toast.error('No se puede continuar', msg);
-  }
-
   async function handleContinuar(mode: 'normal' | 'payment_link' = 'normal') {
     continueModeRef.current = mode;
     if (pendingSubmission || (funeralSubmission && funeralSubmission.verdict !== 'emit')) {
@@ -239,6 +169,15 @@ export default function FuneralPlansApp() {
     }
     if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
     if (!selectedPlan?.cplan) return;
+    // Solo cuando se piden las fechas del viaje (viajero por días): ahí están los selects del destino.
+    if (
+      /^VIAJ/i.test(String(selectedPlan.cplan)) &&
+      funeral.viajeFdesde &&
+      !(funeral.viajeEstadoDestino && funeral.viajeCiudadDestino)
+    ) {
+      toast.warning('Falta el destino del viaje', 'Indica el estado y la ciudad de destino del viaje.');
+      return;
+    }
     const incomplete = (funeral.asegurados || []).findIndex(
       (a, idx) => !isFuneralInsuredComplete(a, idx === 0),
     );
@@ -354,7 +293,7 @@ export default function FuneralPlansApp() {
             ? { ...funeral.beneficiarios[0] }
             : undefined,
         funeral: { ...funeral, ...mapHealthToFuneral(byInsured, questions) },
-        selectedPlan: { ...selectedPlan },
+        selectedPlan: { ...selectedPlan, cproductoCuestionario: effectiveCproducto },
         quote: quote ? { ...quote } : null,
         quoteState,
         healthAnswers: packed,
@@ -367,6 +306,12 @@ export default function FuneralPlansApp() {
       });
 
       setFuneral(mapHealthToFuneral(byInsured, questions));
+      // La emisión recalcula el recargo con este mismo producto (cproductoParaEmision lo toma de
+      // cproductoCuestionario, sin pisar selectedPlan.cproducto): lo cobrado y lo de Sis2000 coinciden.
+      const snapPlan = useWizardStore.getState().selectedPlan;
+      if (snapPlan && snapPlan.cplan === selectedPlan.cplan && snapPlan.cproductoCuestionario !== effectiveCproducto) {
+        useWizardStore.getState().setSelectedPlan({ ...snapPlan, cproductoCuestionario: effectiveCproducto });
+      }
       // Recargo/descuento por respuestas: Pagos cobra la prima ajustada (misma que emite el servidor).
       // Sin aviso de montos: con cuestionario el cliente ve la prima recién al pagar.
       if (premiumAdjust && quoteAjustada) {

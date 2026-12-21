@@ -19,9 +19,16 @@ export async function bootstrapPanelToken(opts: {
       producto: 'funerario',
       modulo: 'emision',
     });
-    const res = await fetch(`${moduleApiBase()}/revision/panel-token?${qs}`, {
-      headers: { Accept: 'application/json' },
-    });
+    // Si el iframe ya trae un token (aunque sea viejo) se envía: con
+    // PANEL_TOKEN_REQUIRE_NEXUS=true el backend lo exige para conocer la empresa.
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    try {
+      const current = new URL(window.location.href).searchParams.get('token');
+      if (current) headers.Authorization = `Bearer ${current}`;
+    } catch {
+      /* ignore */
+    }
+    const res = await fetch(`${moduleApiBase()}/revision/panel-token?${qs}`, { headers });
     const data = await res.json().catch(() => ({}));
     const token = typeof data.token === 'string' ? data.token.trim() : '';
     if (!res.ok || !token) return null;

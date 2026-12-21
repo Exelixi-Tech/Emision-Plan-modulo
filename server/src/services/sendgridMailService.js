@@ -136,7 +136,13 @@ async function sendDynamicTemplate({
     };
   }
 
-  const redirect = normalizeEmail(process.env.MAIL_REDIRECT);
+  const rawRedirect = normalizeEmail(process.env.MAIL_REDIRECT);
+  const blockRedirectInProd =
+    process.env.NODE_ENV === 'production' && process.env.ALLOW_MAIL_REDIRECT_IN_PROD !== 'true';
+  if (rawRedirect && blockRedirectInProd) {
+    console.warn('[sendgrid] MAIL_REDIRECT ignorado en producción.');
+  }
+  const redirect = blockRedirectInProd ? '' : rawRedirect;
   const effectiveTo = redirect || cleanTo;
   const redirected = Boolean(redirect && redirect !== cleanTo);
 

@@ -34,6 +34,9 @@ export interface HealthQuestionDraft {
   recargoIfTrue?: number;
   /** % que se resta a la prima del asegurado si responde Sí (descuento). */
   descuentoIfTrue?: number;
+  /** Select: % de recargo / descuento a la prima por opción elegida. */
+  optionRecargos?: Record<string, number>;
+  optionDescuentos?: Record<string, number>;
 }
 
 /** % de recargo/descuento: vacío o negativo = sin ajuste. */
@@ -158,8 +161,20 @@ function scoreSummary(q: HealthQuestionDraft): string {
       bits.push(scored.map(([k, n]) => `${k} ${formatHealthScoreSigned(Number(n), '%')}`).join(' · '));
     }
   }
-  if (q.blockIfTrue || q.blockIfFalse) bits.push('bloquea');
-  return bits.join(' · ') || 'sin %';
+  const puntaje = bits.length ? [`Semáforo: ${bits.join(' · ')}`] : [];
+  // El recargo/descuento es aparte del puntaje: solo este cambia la prima.
+  const prima: string[] = [];
+  if (q.recargoIfTrue) prima.push(`recargo Sí +${q.recargoIfTrue} %`);
+  if (q.descuentoIfTrue) prima.push(`descuento Sí -${q.descuentoIfTrue} %`);
+  for (const [k, n] of Object.entries(q.optionRecargos ?? {})) {
+    if (Number(n) > 0) prima.push(`${k} +${Number(n)} %`);
+  }
+  for (const [k, n] of Object.entries(q.optionDescuentos ?? {})) {
+    if (Number(n) > 0) prima.push(`${k} -${Number(n)} %`);
+  }
+  const todo = [...puntaje, ...(prima.length ? [`Prima: ${prima.join(' · ')}`] : [])];
+  if (q.blockIfTrue || q.blockIfFalse) todo.push('bloquea');
+  return todo.join(' · ') || 'sin puntaje ni recargo';
 }
 
 function plansSummary(
@@ -530,7 +545,7 @@ export function FuneralHealthQuestionsEditor({
                   )}
                   <span
                     className="hidden sm:inline-flex items-center gap-1 shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-md border border-indigo-100 bg-indigo-50 text-indigo-700"
-                    title="Puntaje que suma en mesa técnica. El cliente no lo ve."
+                    title="Semáforo para mesa técnica; Prima = recargo/descuento a la prima. El cliente no ve nada de esto."
                   >
                     <Percent size={10} />
                     {scoreSummary(q)}
@@ -827,7 +842,7 @@ export function FuneralHealthQuestionsEditor({
                       Puntaje para mesa técnica
                     </p>
                     <p className="text-[11px] text-slate-500 -mt-1">
-                      El cliente no ve estos %. Solo aparecen en el desglose del técnico.
+                      Solo decide el semáforo: emite, va a mesa técnica o rechaza; no cambia la prima. El cliente no los ve. El recargo o descuento se carga abajo, en «Recargo / descuento a la prima».
                     </p>
                     {q.type === 'boolean' && (
                       <div className="grid grid-cols-2 gap-2">
