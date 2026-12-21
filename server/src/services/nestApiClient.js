@@ -674,38 +674,19 @@ const FRECUENCIAS_GENERIC_FALLBACK = [
  * @returns {Promise<Array<{ code: number, label: string }>>}
  */
 async function getValrepBrokers() {
-  const urls = [
+  // Solo el nest-api configurado, con apikey. Sin respaldo a otros ambientes: el respaldo hacia QA
+  // devolvía el catálogo de QA en prod (faltaban productores nuevos) y ocultaba el 401/403.
+  const response = await axios.post(
     `${getBaseUrl()}/api/v1/valrep/brokers`,
-    `${process.env.LAMUNDIAL_CARDS_URL || process.env.LAMUNDIAL_EMISSION_URL || 'https://qaapisys2000.lamundialdeseguros.com'}/api/v1/valrep/brokers`,
-    'https://apisys2000.lamundialdeseguros.com/api/v1/valrep/brokers',
-  ];
-
-  let raw = [];
-  let lastError = null;
-
-  for (const url of urls) {
-    try {
-      const response = await axios.post(
-        url,
-        {},
-        {
-          headers: { 'Content-Type': 'application/json' },
-          timeout: 10_000,
-          validateStatus: () => true,
-        },
-      );
-      if (response.status >= 200 && response.status < 300 && response.data?.status !== false) {
-        raw = response.data?.data?.broker ?? response.data?.broker ?? [];
-        if (raw.length > 0) break;
-      }
-    } catch (err) {
-      lastError = err;
-    }
+    {},
+    { headers: buildHeaders(getNestMonitorAppIdHeader()), timeout: getTimeout(), validateStatus: () => true },
+  );
+  if (response.status < 200 || response.status >= 300 || response.data?.status === false) {
+    const err = new Error(formatNestApiErrorMessage(response.data, `nest-api brokers HTTP ${response.status}`));
+    err.response = { status: response.status };
+    throw err;
   }
-
-  if (!raw.length && lastError) {
-    throw lastError;
-  }
+  const raw = response.data?.data?.broker ?? response.data?.broker ?? [];
 
   return raw
     .map((b) => ({
