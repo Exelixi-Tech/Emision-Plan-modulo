@@ -1,8 +1,12 @@
+import type { AnexoPlanDoc } from '../types';
+
 export type EmissionPdfDocs = {
   urlpoliza?: string;
   url_club_arys?: string;
   url_conductor_habitual?: string;
   url_ingreso_caja?: string;
+  /** Anexos del plan (ej. Beneficiario Preferencial de Vida CAPRE). */
+  url_anexos?: AnexoPlanDoc[];
 };
 
 function collectEmissionUrls(docs: EmissionPdfDocs): string[] {
@@ -11,6 +15,7 @@ function collectEmissionUrls(docs: EmissionPdfDocs): string[] {
     docs.url_club_arys,
     docs.url_conductor_habitual,
     docs.url_ingreso_caja,
+    ...(docs.url_anexos ?? []).map((a) => a?.url),
   ].filter((url): url is string => Boolean(url && String(url).trim()));
 }
 

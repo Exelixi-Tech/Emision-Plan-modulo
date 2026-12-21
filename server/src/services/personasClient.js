@@ -216,6 +216,8 @@ async function createEmissionPerson(payload) {
       ncuota: r.ncuota,
       fanopol: r.fanopol,
       fmespol: r.fmespol,
+      /** Anexos del plan (nest_auth.plan_anexo, ej. Vida CAPRE): [{ codigo, titulo, url }]. */
+      url_anexos: Array.isArray(r.url_anexos) ? r.url_anexos : undefined,
       message: r.message,
       raw: response.data,
     };

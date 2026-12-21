@@ -61,7 +61,7 @@ export interface DocumentState {
   error?: string;
 }
 
-export type TomadorData = {
+export type TomadorData = ProfesionOcupacionFields & {
   tipoDoc: string;
   identificacion: string;
   nombre: string;
@@ -81,14 +81,20 @@ export type TomadorData = {
   cestado?: number;
   /** Código numérico La Mundial de la ciudad (cciudad). Se obtiene del selector de catálogo. */
   cciudad?: number;
+  /** Profesión (maprofes). Con ocupacionSeparada; sin ella, datos anteriores que traen la ocupación. */
   cprofesion?: number | string;
+  /** Ocupación (maocupac). */
+  cocupacion?: number | string;
   cactividad?: number | string;
   xprofesion?: string;
+  xocupacion?: string;
   xactividad?: string;
+  /** true: cprofesion es profesión y cocupacion ocupación (Formulario los captura por separado). */
+  ocupacionSeparada?: boolean;
   itipoDiligencia?: 'S' | 'C';
 };
 
-export type PersonData = {
+export type PersonData = ProfesionOcupacionFields & {
   nombre: string;
   apellido: string;
   identificacion: string;
@@ -173,8 +179,18 @@ export interface ProveedorItem {
 
 export type PaymentMethod = 'card' | 'transfer' | 'mobile' | 'otp';
 
+/** Profesión (maprofes), ocupación (maocupac) y actividad económica (maactivi) de una persona. */
+export interface ProfesionOcupacionFields {
+  cprofesion?: number | string;
+  xprofesion?: string;
+  cocupacion?: number | string;
+  xocupacion?: string;
+  cactividad?: number | string;
+  xactividad?: string;
+}
+
 /** Persona (asegurado/beneficiario) del producto Funerario. */
-export interface FuneralPerson {
+export interface FuneralPerson extends ProfesionOcupacionFields {
   tipoDoc: string;
   identificacion: string;
   nombre: string;
@@ -332,6 +348,13 @@ export interface PolicyQuote {
 
 export type QuoteState = 'idle' | 'loading' | 'ready' | 'error';
 
+/** Anexo del plan devuelto por la emisión (nest_auth.plan_anexo, ej. Beneficiario Preferencial de Vida CAPRE). */
+export interface AnexoPlanDoc {
+  codigo?: string;
+  titulo?: string;
+  url: string;
+}
+
 export interface IssuedPolicy {
   /** Numero de poliza La Mundial (ej. "18-1-0000048127"). Tambien expuesto como `number`. */
   number: string;
@@ -344,6 +367,8 @@ export interface IssuedPolicy {
   url_conductor_habitual?: string;
   url_club_arys?: string;
   url_ingreso_caja?: string;
+  /** Anexos del plan (solo si el plan los tiene configurados). */
+  url_anexos?: AnexoPlanDoc[];
   /** Identificador interno (no es el numero oficial). */
   internalPolicyId?: string;
   ncuota?: number;

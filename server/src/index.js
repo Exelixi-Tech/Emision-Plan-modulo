@@ -27,6 +27,7 @@ const patrimonialSubmissionRoutes = require('./routes/patrimonialSubmission');
 const revisionPanelRoutes = require('./routes/revisionPanel');
 const postEmisionRoutes = require('./routes/postEmision');
 const paymentLinksRoutes = require('./routes/paymentLinks');
+const rcvCotizacionRoutes = require('./routes/rcvCotizacion');
 const nexusAuth      = require('./middleware/nexusAuth');
 const { reportExpressError } = require('./services/monitorReporter');
 const { runReintentoSweep, reintentoHabilitado } = require('./services/postEmisionReintento');
@@ -78,12 +79,15 @@ app.use('/api/patrimonial', nexusAuth, patrimonialRoutes);
 app.use('/api/patrimonial', nexusAuth, patrimonialSubmissionRoutes);
 // Emisión genérica Exélixi (product-builder → nest-api product-emission)
 app.use('/api/exelixi', nexusAuth, exelixiRoutes);
-// Callback diferido de pagos diferidos (puede llegar con JWT del submódulo Pagos o secreto interno)
+// Callback diferido de Pagos: solo con el secreto compartido DEFERRED_NOTIFY_SECRET
 app.post('/api/payment-links/notify', paymentLinksRoutes.deferredNotifyAuth, paymentLinksRoutes.handleDeferredNotify);
 // Emisión pendiente + generación de enlace de pago diferido
 app.use('/api/payment-links', nexusAuth, paymentLinksRoutes);
-// Cotizaciones y emisiones La Mundial
-app.use('/api', nexusAuth, emisionRoutes);
+// Emitir RCV desde cotización de SysIP (cotizacionID en la metadata del token).
+app.use('/api/rcv-cotizacion', nexusAuth, rcvCotizacionRoutes);
+// Cotizaciones y emisiones La Mundial. emitGuard solo toma POST /policies/emit del flujo de cotización;
+// sin cotizacionID en el token ni comprobante en el state hace next() y sigue la emisión RCV de siempre.
+app.use('/api', nexusAuth, rcvCotizacionRoutes.emitGuard, emisionRoutes);
 
 app.use((err, req, res, _next) => {
   console.error('[modulo-emision] error:', err);
