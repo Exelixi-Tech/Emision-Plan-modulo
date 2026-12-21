@@ -1,0 +1,882 @@
+/**
+ * Rutas para emitir póliza pendiente y generar enlace de pago diferido (SSO Nexus).
+ *
+ *   POST /api/payment-links/emit       → valida permiso, emite pendiente y genera link SSO
+ *   POST /api/payment-links/regenerate → genera un nuevo link SSO sobre póliza ya emitida (sin re-emitir)
+ */
+const crypto = require('crypto');
+const express = require('express');
+const emisionRoutes = require('./emision');
+const personasRoutes = require('./personas');
+const patrimonialRoutes = require('./patrimonial');
+const exelixiRoutes = require('./exelixiEmission');
+const { fetchCanalVisibility, resolveEntityContext } = require('../services/canalClient');
+const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
+const {
+  getNexusApiKey,
+  allowsEmitPendingServer,
+  computeFirstInstallmentCheckout,
+  resolveCheckoutFlowContext,
+  buildCheckoutLinkRequest,
+  createNexusPaymentSession,
+  resolveAllowedPayersIfRestricted,
+  normalizeWhatsappPhone,
+  resolveInsuredPhoneFromState,
+  resolveInsuredNameFromState,
+  resolveEmissionDueDate,
+  resolveDeferredNotifyUrl,
+  sendCuotaPendienteWhatsapp,
+  sendPagoRecibidoWhatsapp,
+} = require('../services/paymentLinkService');
+const {
+  normalizeEmail,
+  resolveInsuredEmailFromState,
+  sendCuotaPendienteEmail,
+  sendPagoRecibidoEmail,
+} = require('../services/sendgridMailService');
+
+const SESSION_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const NOTIFY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const _sessionEmissions = new Map(); // sessionId → { createdAt, policy, checkoutInfo }
+const _inflightSessions = new Set();
+
+function round2(n) {
+  return Math.round(Number(n) * 100) / 100;
+}
+
+function timingSafeSecretMatch(provided, expected) {
+  if (!provided || !expected) return false;
+  const a = Buffer.from(String(provided));
+  const b = Buffer.from(String(expected));
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+/**
+ * Auth estricta (fail-closed) para `POST /api/payment-links/notify`:
+ * exige únicamente el secreto compartido `x-deferred-notify-secret`
+ * (`DEFERRED_NOTIFY_SECRET`) comparado en tiempo constante.
+ * Si falta la variable, el endpoint permanece cerrado (503).
+ */
+function deferredNotifyAuth(req, res, next) {
+  const expectedSecret = String(process.env.DEFERRED_NOTIFY_SECRET || '').trim();
+  if (!expectedSecret) {
+    return res.status(503).json({
+      success: false,
+      code: 'DEFERRED_NOTIFY_MISCONFIGURED',
+      message: 'DEFERRED_NOTIFY_SECRET no está configurado en el servidor.',
+    });
+  }
+
+  const rawProvided = req.headers['x-deferred-notify-secret'];
+  const providedSecret = typeof rawProvided === 'string' ? rawProvided.trim() : '';
+  if (providedSecret && timingSafeSecretMatch(providedSecret, expectedSecret)) {
+    return next();
+  }
+
+  return res.status(401).json({
+    success: false,
+    code: 'DEFERRED_NOTIFY_UNAUTHORIZED',
+    message: 'No autorizado para notificar pago diferido.',
+  });
+}
+
+function _pruneSessionCache() {
+  if (_sessionEmissions.size <= 200) return;
+  const now = Date.now();
+  for (const [k, v] of _sessionEmissions) {
+    if (now - v.createdAt > SESSION_CACHE_TTL_MS) _sessionEmissions.delete(k);
+  }
+}
+
+function invokeRouterPost(router, parentReq, targetUrl, body) {
+  return new Promise((resolve, reject) => {
+    const subReq = Object.create(parentReq);
+    subReq.method = 'POST';
+    subReq.url = targetUrl;
+    subReq.originalUrl = targetUrl;
+    subReq.path = targetUrl;
+    subReq.baseUrl = '';
+    subReq.body = body;
+
+    let statusCode = 200;
+    const headers = {};
+    let settled = false;
+    const finish = (payload) => {
+      if (settled) return;
+      settled = true;
+      resolve({ status: statusCode, data: payload, headers });
+    };
+
+    const subRes = {
+      locals: {},
+      headersSent: false,
+      status(code) {
+        statusCode = code;
+        return this;
+      },
+      setHeader(k, v) {
+        headers[String(k).toLowerCase()] = v;
+        return this;
+      },
+      set(k, v) {
+        if (k && typeof k === 'object') {
+          for (const [hk, hv] of Object.entries(k)) headers[hk.toLowerCase()] = hv;
+        } else {
+          headers[String(k).toLowerCase()] = v;
+        }
+        return this;
+      },
+      header(k, v) {
+        return this.set(k, v);
+      },
+      json(payload) {
+        this.headersSent = true;
+        finish(payload);
+        return this;
+      },
+      send(payload) {
+        this.headersSent = true;
+        finish(payload);
+        return this;
+      },
+    };
+
+    router.handle(subReq, subRes, (err) => {
+      if (settled) return;
+      if (err) {
+        settled = true;
+        reject(err);
+        return;
+      }
+      settled = true;
+      reject(new Error(`Ruta interna no encontrada: POST ${targetUrl}`));
+    });
+  });
+}
+
+function normalizeFlow(rawFlow, state) {
+  const f = String(rawFlow || '').trim().toLowerCase();
+  if (['rcv', 'personas', 'funerario', 'patrimonial', 'patrimoniales', 'proveedor', 'exelixi'].includes(f)) {
+    return f === 'funerario' ? 'personas' : f === 'patrimoniales' ? 'patrimonial' : f;
+  }
+  if (state?.exelixiCatalogFlow || state?.builderProduct) return 'exelixi';
+  const prod = String(state?.product || '').trim().toLowerCase();
+  if (prod === 'funerario' || prod === 'vida' || prod === 'ap' || prod === 'ap79') return 'personas';
+  if (prod === 'proveedor' || prod === 'combinado_familiar') return 'proveedor';
+  if (prod === 'patrimoniales' || prod === 'patrimonial') return 'patrimonial';
+  return 'rcv';
+}
+
+async function defaultEmitPolicy({ req, flow, state, plan, frecuencia, ndias }) {
+  const cleanState = {
+    ...(state && typeof state === 'object' ? state : {}),
+    paymentVerified: false,
+    paymentCapture: null,
+    skipPolicyEmissionEmail: true,
+  };
+
+  if (flow === 'exelixi') {
+    return invokeRouterPost(exelixiRoutes, req, '/emit', { state: cleanState });
+  }
+  if (flow === 'personas' || flow === 'proveedor') {
+    return invokeRouterPost(personasRoutes, req, '/emision', {
+      state: cleanState,
+      frecuencia: frecuencia || cleanState?.funeral?.frecuencia || 'A',
+    });
+  }
+  if (flow === 'patrimonial') {
+    return invokeRouterPost(patrimonialRoutes, req, '/emision', {
+      state: cleanState,
+      plan: plan || cleanState?.selectedPlan?.cplan,
+      frecuencia: frecuencia || cleanState?.rcv?.frecuencia || cleanState?.frecuencia || 'A',
+    });
+  }
+  return invokeRouterPost(emisionRoutes, req, '/policies/emit', {
+    state: cleanState,
+    plan: plan || cleanState?.selectedPlan?.cplan,
+    frecuencia: frecuencia || cleanState?.rcv?.frecuencia || 'A',
+    ndias: ndias ?? cleanState?.rcv?.ndias,
+  });
+}
+
+function resolvePublicOriginHint(req) {
+  const origin = req.headers.origin;
+  if (origin && /^https?:\/\//i.test(origin)) return origin;
+  const referer = req.headers.referer;
+  if (referer && /^https?:\/\//i.test(referer)) {
+    try {
+      return new URL(referer).origin;
+    } catch {
+      /* ignore */
+    }
+  }
+  return undefined;
+}
+
+function createPaymentLinksRouter(deps = {}) {
+  const router = express.Router();
+  const emitPolicyFn = deps.emitPolicyFn || defaultEmitPolicy;
+  const createSessionFn = deps.createSessionFn || createNexusPaymentSession;
+  const sendWhatsappFn = deps.sendWhatsappFn || sendCuotaPendienteWhatsapp;
+  const sendPagoRecibidoWhatsappFn = deps.sendPagoRecibidoWhatsappFn || sendPagoRecibidoWhatsapp;
+  const sendCuotaPendienteEmailFn = deps.sendCuotaPendienteEmailFn || sendCuotaPendienteEmail;
+  const sendPagoRecibidoEmailFn = deps.sendPagoRecibidoEmailFn || sendPagoRecibidoEmail;
+  const activateReceiptFn = deps.activateReceiptFn || resolveIngresoCajaAfterPayment;
+  const resolveFlowContextFn = deps.resolveFlowContextFn || resolveCheckoutFlowContext;
+  const fetchVisibilityFn = deps.fetchVisibilityFn || fetchCanalVisibility;
+  const resolveAllowedPayersFn = deps.resolveAllowedPayersFn || resolveAllowedPayersIfRestricted;
+  const resolveNotifyUrlFn = deps.resolveNotifyUrlFn || resolveDeferredNotifyUrl;
+  const hasApiKeyFn = deps.hasApiKeyFn || (() => Boolean(getNexusApiKey()));
+
+  const _notifiedReceipts = new Map(); // cnrecibo -> { createdAt, body }
+  const _inflightNotifications = new Map();
+
+  function _pruneNotifyCache() {
+    if (_notifiedReceipts.size <= 500) return;
+    const now = Date.now();
+    for (const [k, v] of _notifiedReceipts) {
+      if (now - v.createdAt > NOTIFY_CACHE_TTL_MS) _notifiedReceipts.delete(k);
+    }
+  }
+
+  function resolveTargetPhone(body, state, flow) {
+    const explicit = String(body?.whatsappPhone ?? '').trim();
+    if (explicit) return explicit;
+    return resolveInsuredPhoneFromState(state, flow);
+  }
+
+  function resolveTargetEmail(body, state, flow) {
+    if (body?.customerEmail !== undefined) {
+      return String(body.customerEmail ?? '').trim();
+    }
+    return resolveInsuredEmailFromState(state, flow);
+  }
+
+  async function dispatchPendingLinkNotifications({
+    toPhone,
+    toEmail,
+    insuredName,
+    policy,
+    planName,
+    checkoutInfo,
+    dueDate,
+    checkoutUrl,
+  }) {
+    const safeWhatsapp = Promise.resolve()
+      .then(() => sendWhatsappFn({
+        toPhone,
+        insuredName,
+        cnpoliza: policy.cnpoliza,
+        amountUsd: checkoutInfo.totalUsd,
+        dueDate,
+        checkoutUrl,
+      }))
+      .catch((err) => ({
+        sent: false,
+        to: normalizeWhatsappPhone(toPhone) || null,
+        error: err?.message || 'Error enviando WhatsApp de cuota pendiente.',
+      }));
+
+    const safeEmail = Promise.resolve()
+      .then(() => sendCuotaPendienteEmailFn({
+        toEmail,
+        insuredName,
+        cnpoliza: policy.cnpoliza,
+        cnrecibo: policy.cnrecibo || '',
+        planName,
+        subtitle: checkoutInfo.subtitle,
+        fraccionado: checkoutInfo.fraccionado,
+        amountUsd: checkoutInfo.totalUsd,
+        amountVes: checkoutInfo.totalVes,
+        dueDate,
+        checkoutUrl,
+      }))
+      .catch((err) => ({
+        sent: false,
+        to: normalizeEmail(toEmail) || null,
+        error: err?.message || 'Error enviando correo de cuota pendiente.',
+      }));
+
+    const [whatsapp, email] = await Promise.all([safeWhatsapp, safeEmail]);
+    return { whatsapp, email };
+  }
+
+  async function verifyPermission(req, state) {
+    const meta = {
+      ...((state && typeof state.metadataCanal === 'object' && state.metadataCanal) || {}),
+      ...((req.nexusMetadata && typeof req.nexusMetadata === 'object' && req.nexusMetadata) || {}),
+    };
+    if (allowsEmitPendingServer(meta, null)) return { allowed: true, meta };
+
+    let visibility = state?.canalVisibility || null;
+    if (!visibility && resolveEntityContext(meta)) {
+      try {
+        visibility = await fetchVisibilityFn(meta, {
+          cproducto: meta.cproducto ?? state?.selectedPlan?.cproducto,
+          cramo: meta.cramo ?? state?.selectedPlan?.cramo,
+        });
+      } catch {
+        visibility = null;
+      }
+    }
+    return { allowed: allowsEmitPendingServer(meta, visibility), meta };
+  }
+
+  function resolveFrecuenciaForFlow(flow, body, state) {
+    if (body?.frecuencia) return String(body.frecuencia).trim();
+    if (flow === 'personas' || flow === 'proveedor') {
+      return String(state?.funeral?.frecuencia || 'A').trim();
+    }
+    if (flow === 'exelixi') return 'A';
+    return String(state?.rcv?.frecuencia || state?.frecuencia || 'A').trim();
+  }
+
+  router.post('/emit', async (req, res) => {
+    const body = req.body || {};
+    const state = body.state;
+    if (!state || typeof state !== 'object') {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_STATE',
+        message: 'Se requiere { state } para emitir y generar el enlace de pago.',
+      });
+    }
+
+    if (!hasApiKeyFn()) {
+      return res.status(503).json({
+        success: false,
+        code: 'NEXUS_API_KEY_MISSING',
+        message: 'NEXUS_API_KEY no configurada para generar enlaces de pago.',
+      });
+    }
+
+    const { allowed, meta } = await verifyPermission(req, state);
+    if (!allowed) {
+      return res.status(403).json({
+        success: false,
+        code: 'EMIT_PENDING_NOT_ALLOWED',
+        message: 'Tu rol o canal no tiene permiso para emitir pólizas pendientes con enlace de pago.',
+      });
+    }
+
+    const sessionId = String(body.sessionId || state.sessionId || '').trim();
+    const flow = normalizeFlow(body.flow, state);
+    const frecuencia = resolveFrecuenciaForFlow(flow, body, state);
+    const targetPhone = resolveTargetPhone(body, state, flow);
+    if (body.whatsappPhone !== undefined && !normalizeWhatsappPhone(targetPhone)) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_WHATSAPP_PHONE',
+        message: 'El número de teléfono para WhatsApp no es válido (ej. 04241234567 o 584241234567).',
+      });
+    }
+    const targetEmail = resolveTargetEmail(body, state, flow);
+    if (body.customerEmail !== undefined && String(body.customerEmail).trim() !== '' && !normalizeEmail(targetEmail)) {
+      return res.status(400).json({
+        success: false,
+        code: 'INVALID_EMAIL',
+        message: 'El correo electrónico ingresado no es válido.',
+      });
+    }
+
+    // Idempotencia por sesión: si ya emitió en esta sesión, solo regenera un link SSO fresco.
+    if (sessionId) {
+      const cached = _sessionEmissions.get(sessionId);
+      if (cached && Date.now() - cached.createdAt <= SESSION_CACHE_TTL_MS && cached.policy?.cnpoliza) {
+        try {
+          const checkoutInfo = cached.checkoutInfo;
+          const insuredName = resolveInsuredNameFromState(state, flow);
+          const dueDate = resolveEmissionDueDate(cached.policy, state);
+          const notifyUrl = resolveNotifyUrlFn();
+          const planName = state.selectedPlan?.name || body.plan || cached.policy.metadata?.planName || '';
+          const { empresaId, moduloGroupId } = await resolveFlowContextFn({ req, state, sessionId });
+          const allowedPayers = await resolveAllowedPayersFn({
+            empresaId,
+            flow,
+            state,
+          });
+          const checkoutBody = buildCheckoutLinkRequest({
+            empresaId,
+            moduloGroupId,
+            flow,
+            state,
+            meta,
+            policy: cached.policy,
+            checkoutInfo,
+            allowedPayers,
+            notifyUrl,
+            whatsappPhone: targetPhone,
+            customerEmail: targetEmail,
+            insuredName,
+          });
+          const session = await createSessionFn(checkoutBody, {
+            publicOriginHint: resolvePublicOriginHint(req),
+          });
+          const { whatsapp, email } = await dispatchPendingLinkNotifications({
+            toPhone: targetPhone,
+            toEmail: targetEmail,
+            insuredName,
+            policy: cached.policy,
+            planName,
+            checkoutInfo,
+            dueDate,
+            checkoutUrl: session.redirect_url,
+          });
+          return res.status(200).json({
+            success: true,
+            reusedEmission: true,
+            policy: cached.policy,
+            checkout: checkoutInfo,
+            paymentUrl: session.redirect_url,
+            expiresInSeconds: 3600,
+            whatsapp,
+            email,
+          });
+        } catch (linkErr) {
+          return res.status(200).json({
+            success: true,
+            reusedEmission: true,
+            policy: cached.policy,
+            checkout: cached.checkoutInfo,
+            paymentUrl: null,
+            paymentLinkError: linkErr.message || 'No se pudo regenerar el enlace de pago.',
+          });
+        }
+      }
+
+      if (_inflightSessions.has(sessionId)) {
+        return res.status(409).json({
+          success: false,
+          code: 'EMISSION_IN_PROGRESS',
+          message: 'Ya hay una emisión en curso para esta sesión. Espera unos segundos.',
+        });
+      }
+      _inflightSessions.add(sessionId);
+    }
+
+    try {
+      const emitRes = await emitPolicyFn({
+        req,
+        flow,
+        state,
+        plan: body.plan,
+        frecuencia,
+        ndias: body.ndias,
+      });
+
+      if (!emitRes || emitRes.status >= 400 || !emitRes.data?.success || !emitRes.data?.policy?.cnpoliza) {
+        const status = emitRes?.status && emitRes.status >= 400 ? emitRes.status : 502;
+        return res.status(status).json(
+          emitRes?.data || {
+            success: false,
+            code: 'EMIT_FAILED',
+            message: 'No se pudo emitir la póliza como pendiente.',
+          },
+        );
+      }
+
+      const policy = emitRes.data.policy;
+      const mergedQuote = {
+        ...(state.quote || {}),
+        ...(policy.quote || {}),
+        primaCuotaInicial: policy.quote?.primaCuotaInicial ?? state.quote?.primaCuotaInicial ?? 0,
+      };
+      const checkoutInfo = computeFirstInstallmentCheckout({
+        flow,
+        quote: mergedQuote,
+        frecuencia,
+        planName: state.selectedPlan?.name || body.plan || policy.metadata?.planName || '',
+        cnpoliza: policy.cnpoliza,
+        cnrecibo: policy.cnrecibo || '',
+      });
+
+      if (sessionId) {
+        _pruneSessionCache();
+        _sessionEmissions.set(sessionId, { createdAt: Date.now(), policy, checkoutInfo });
+      }
+
+      const flowCtx = await resolveFlowContextFn({ req, state, sessionId });
+      const allowedPayers = await resolveAllowedPayersFn({
+        empresaId: flowCtx.empresaId,
+        flow,
+        state,
+      });
+
+      try {
+        const insuredName = resolveInsuredNameFromState(state, flow);
+        const dueDate = resolveEmissionDueDate(policy, state);
+        const notifyUrl = resolveNotifyUrlFn();
+        const planName = state.selectedPlan?.name || body.plan || policy.metadata?.planName || '';
+        const checkoutBody = buildCheckoutLinkRequest({
+          empresaId: flowCtx.empresaId,
+          moduloGroupId: flowCtx.moduloGroupId,
+          flow,
+          state,
+          meta,
+          policy,
+          checkoutInfo,
+          allowedPayers,
+          notifyUrl,
+          whatsappPhone: targetPhone,
+          customerEmail: targetEmail,
+          insuredName,
+        });
+        const session = await createSessionFn(checkoutBody, {
+          publicOriginHint: resolvePublicOriginHint(req),
+        });
+        const { whatsapp, email } = await dispatchPendingLinkNotifications({
+          toPhone: targetPhone,
+          toEmail: targetEmail,
+          insuredName,
+          policy,
+          planName,
+          checkoutInfo,
+          dueDate,
+          checkoutUrl: session.redirect_url,
+        });
+
+        return res.status(201).json({
+          success: true,
+          policy,
+          checkout: checkoutInfo,
+          paymentUrl: session.redirect_url,
+          expiresInSeconds: 3600,
+          whatsapp,
+          email,
+        });
+      } catch (linkErr) {
+        return res.status(201).json({
+          success: true,
+          policy,
+          checkout: checkoutInfo,
+          paymentUrl: null,
+          paymentLinkError: linkErr.message || 'Póliza emitida, pero falló la generación del enlace en Nexus.',
+        });
+      }
+    } catch (err) {
+      const status = err.httpStatus || err.status || 500;
+      return res.status(status).json({
+        success: false,
+        code: err.code || 'PAYMENT_LINK_EMIT_ERROR',
+        message: err.message || 'Error al emitir póliza pendiente y generar enlace.',
+      });
+    } finally {
+      if (sessionId) _inflightSessions.delete(sessionId);
+    }
+  });
+
+  router.post('/regenerate', async (req, res) => {
+    const body = req.body || {};
+    const state = body.state || {};
+    const policy = body.policy;
+
+    if (!policy || !policy.cnpoliza) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_POLICY',
+        message: 'Se requiere { policy: { cnpoliza } } para regenerar el enlace.',
+      });
+    }
+
+    const { allowed, meta } = await verifyPermission(req, state);
+    if (!allowed) {
+      return res.status(403).json({
+        success: false,
+        code: 'EMIT_PENDING_NOT_ALLOWED',
+        message: 'Tu rol o canal no tiene permiso para generar enlaces de pago.',
+      });
+    }
+
+    try {
+      const flow = normalizeFlow(body.flow, state);
+      const targetPhone = resolveTargetPhone(body, state, flow);
+      if (body.whatsappPhone !== undefined && !normalizeWhatsappPhone(targetPhone)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_WHATSAPP_PHONE',
+          message: 'El número de teléfono para WhatsApp no es válido (ej. 04241234567 o 584241234567).',
+        });
+      }
+      const targetEmail = resolveTargetEmail(body, state, flow);
+      if (body.customerEmail !== undefined && String(body.customerEmail).trim() !== '' && !normalizeEmail(targetEmail)) {
+        return res.status(400).json({
+          success: false,
+          code: 'INVALID_EMAIL',
+          message: 'El correo electrónico ingresado no es válido.',
+        });
+      }
+      const frecuencia = resolveFrecuenciaForFlow(flow, body, state);
+      const mergedQuote = {
+        ...(state.quote || {}),
+        ...(policy.quote || {}),
+        primaCuotaInicial: policy.quote?.primaCuotaInicial ?? state.quote?.primaCuotaInicial ?? 0,
+      };
+      const checkoutInfo = computeFirstInstallmentCheckout({
+        flow,
+        quote: mergedQuote,
+        frecuencia,
+        planName: state.selectedPlan?.name || body.plan || policy.metadata?.planName || '',
+        cnpoliza: policy.cnpoliza,
+        cnrecibo: policy.cnrecibo || '',
+      });
+      const sessionId = String(body.sessionId || state?.sessionId || '').trim();
+      const insuredName = resolveInsuredNameFromState(state, flow);
+      const dueDate = resolveEmissionDueDate(policy, state);
+      const notifyUrl = resolveNotifyUrlFn();
+      const planName = state.selectedPlan?.name || body.plan || policy.metadata?.planName || '';
+      const { empresaId, moduloGroupId } = await resolveFlowContextFn({ req, state, sessionId });
+      const allowedPayers = await resolveAllowedPayersFn({
+        empresaId,
+        flow,
+        state,
+      });
+      const checkoutBody = buildCheckoutLinkRequest({
+        empresaId,
+        moduloGroupId,
+        flow,
+        state,
+        meta,
+        policy,
+        checkoutInfo,
+        allowedPayers,
+        notifyUrl,
+        whatsappPhone: targetPhone,
+        customerEmail: targetEmail,
+        insuredName,
+      });
+      const session = await createSessionFn(checkoutBody, {
+        publicOriginHint: resolvePublicOriginHint(req),
+      });
+      const { whatsapp, email } = await dispatchPendingLinkNotifications({
+        toPhone: targetPhone,
+        toEmail: targetEmail,
+        insuredName,
+        policy,
+        planName,
+        checkoutInfo,
+        dueDate,
+        checkoutUrl: session.redirect_url,
+      });
+
+      return res.status(200).json({
+        success: true,
+        policy,
+        checkout: checkoutInfo,
+        paymentUrl: session.redirect_url,
+        expiresInSeconds: 3600,
+        whatsapp,
+        email,
+      });
+    } catch (err) {
+      const status = err.httpStatus || err.status || 502;
+      return res.status(status).json({
+        success: false,
+        code: err.code || 'NEXUS_SSO_DELEGATE_ERROR',
+        message: err.message || 'No se pudo regenerar el enlace de pago.',
+      });
+    }
+  });
+
+  async function handleDeferredNotify(req, res) {
+    const body = req.body || {};
+    const statusNorm = body.status != null ? String(body.status).trim().toLowerCase() : 'ok';
+    if (body.paymentVerified !== true || (statusNorm && statusNorm !== 'ok')) {
+      return res.status(200).json({
+        success: true,
+        activated: false,
+        ignored: true,
+        reason: 'payment_not_verified',
+      });
+    }
+
+    const p = body.payload && typeof body.payload === 'object' ? body.payload : {};
+    const pay = (body.payment && typeof body.payment === 'object' ? body.payment : null)
+      || (body.paymentCapture && typeof body.paymentCapture === 'object' ? body.paymentCapture : null);
+    const chk = body.checkout && typeof body.checkout === 'object' ? body.checkout : {};
+
+    const cleanPoliza = String(p.cnpoliza || p.numeroPoliza || body.cnpoliza || '').trim();
+    const cleanRecibo = String(p.cnrecibo || body.cnrecibo || '').trim();
+
+    if (!cleanRecibo) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_RECIBO',
+        message: 'cnrecibo es obligatorio para activar el recibo.',
+      });
+    }
+    if (!pay) {
+      return res.status(400).json({
+        success: false,
+        code: 'MISSING_PAYMENT',
+        message: 'payment es obligatorio para activar el recibo.',
+      });
+    }
+
+    const cached = _notifiedReceipts.get(cleanRecibo);
+    if (cached && Date.now() - cached.createdAt <= NOTIFY_CACHE_TTL_MS) {
+      return res.status(200).json({
+        ...cached.body,
+        idempotent: true,
+      });
+    }
+
+    if (_inflightNotifications.has(cleanRecibo)) {
+      const inflight = await _inflightNotifications.get(cleanRecibo);
+      return res.status(inflight.status).json(inflight.body);
+    }
+
+    const workPromise = (async () => {
+      const metadata = {};
+      const mpagoFallback = Number(
+        p.mpagoFallback ?? body.mpagoFallback ?? chk?.totalVes ?? pay.amount ?? 0,
+      );
+
+      let resolvedUrl;
+      try {
+        resolvedUrl = await activateReceiptFn(
+          { paymentVerified: true, paymentCapture: pay },
+          { cnrecibo: cleanRecibo, mpagoFallback, metadata },
+        );
+      } catch (err) {
+        return {
+          status: err.httpStatus || err.status || 502,
+          body: {
+            success: false,
+            code: err.code || 'COLLECTION_ACTIVATE_ERROR',
+            message: err.message || 'No se pudo activar el recibo en Sis2000.',
+          },
+        };
+      }
+
+      if (metadata.collectionError) {
+        try {
+          const { registrarPendiente: regPend } = require('../services/postEmisionPendiente');
+          regPend({
+            flujo: 'payment_link_notify',
+            step: 'cobro_error',
+            error: metadata.collectionError,
+            state: { paymentVerified: true, paymentCapture: pay },
+            cnpoliza: cleanPoliza || undefined,
+            cnrecibo: cleanRecibo,
+          });
+        } catch {
+          /* postEmisionPendiente es opcional según rama */
+        }
+        return {
+          status: 502,
+          body: {
+            success: false,
+            code: 'COLLECTION_ACTIVATE_ERROR',
+            message: metadata.collectionError,
+          },
+        };
+      }
+
+      if (metadata.collectionSkipped) {
+        return {
+          status: 400,
+          body: {
+            success: false,
+            code: 'COLLECTION_SKIPPED',
+            message: `No se pudo activar el recibo (${metadata.collectionSkipped}).`,
+          },
+        };
+      }
+
+      const url_ingreso_caja = resolvedUrl
+        || metadata.collection?.ingresoCaja
+        || metadata.collection?.url_ingreso_caja
+        || null;
+      const urlpoliza = String(p.urlpoliza || body.urlpoliza || '').trim();
+      const toPhone = String(p.whatsappPhone || body.whatsappPhone || pay.sourcePhone || '').trim();
+      const toEmail = String(p.customerEmail || body.customerEmail || chk?.payer?.email || '').trim();
+      const insuredName = String(
+        p.insuredName || body.insuredName || chk?.payer?.name || 'Cliente',
+      ).trim() || 'Cliente';
+      const amountUsd = p.amountUsd != null
+        ? Number(p.amountUsd)
+        : (chk?.totalUsd != null
+          ? Number(chk.totalUsd)
+          : (pay.amount && Number(chk?.exchangeRate) > 0
+            ? round2(Number(pay.amount) / Number(chk.exchangeRate))
+            : 0));
+      const amountVes = Number(pay.amount ?? chk?.totalVes ?? 0);
+      const reference = String(pay.reference || pay.transactionId || pay.xreferencia || '').trim();
+      const paidDate = pay.paidOn || pay.fpago || pay.verifiedOn || new Date();
+
+      const [whatsapp, email] = await Promise.all([
+        Promise.resolve()
+          .then(() => sendPagoRecibidoWhatsappFn({
+            toPhone,
+            insuredName,
+            cnrecibo: cleanRecibo,
+            cnpoliza: cleanPoliza,
+            amountUsd,
+            paidDate,
+            urlpoliza,
+            urlIngresoCaja: url_ingreso_caja || '',
+          }))
+          .catch((waErr) => ({
+            sent: false,
+            to: normalizeWhatsappPhone(toPhone) || null,
+            error: waErr?.message || 'Error enviando WhatsApp de pago recibido.',
+          })),
+        Promise.resolve()
+          .then(() => sendPagoRecibidoEmailFn({
+            toEmail,
+            insuredName,
+            cnrecibo: cleanRecibo,
+            cnpoliza: cleanPoliza,
+            amountUsd,
+            amountVes,
+            paidDate,
+            reference,
+            urlpoliza,
+            urlIngresoCaja: url_ingreso_caja || '',
+          }))
+          .catch((mailErr) => ({
+            sent: false,
+            to: normalizeEmail(toEmail) || null,
+            error: mailErr?.message || 'Error enviando correo de pago recibido.',
+          })),
+      ]);
+
+      const okBody = {
+        success: true,
+        activated: true,
+        cnpoliza: cleanPoliza || null,
+        cnrecibo: cleanRecibo,
+        urlpoliza: urlpoliza || null,
+        url_ingreso_caja,
+        collection: metadata.collection || null,
+        whatsapp,
+        email,
+      };
+      _pruneNotifyCache();
+      _notifiedReceipts.set(cleanRecibo, { createdAt: Date.now(), body: okBody });
+      return { status: 200, body: okBody };
+    })();
+
+    _inflightNotifications.set(cleanRecibo, workPromise);
+    try {
+      const result = await workPromise;
+      return res.status(result.status).json(result.body);
+    } finally {
+      _inflightNotifications.delete(cleanRecibo);
+    }
+  }
+
+  router.post('/notify', handleDeferredNotify);
+  router.handleDeferredNotify = handleDeferredNotify;
+  router.deferredNotifyAuth = deferredNotifyAuth;
+
+  return router;
+}
+
+const defaultRouter = createPaymentLinksRouter();
+defaultRouter.createPaymentLinksRouter = createPaymentLinksRouter;
+defaultRouter.deferredNotifyAuth = deferredNotifyAuth;
+defaultRouter._internal = { _sessionEmissions, normalizeFlow };
+
+module.exports = defaultRouter;

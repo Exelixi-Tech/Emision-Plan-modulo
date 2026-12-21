@@ -1,0 +1,14 @@
+{
+  "subject": "Pago confirmado — Póliza C-6-1697 · Recibo LM-987654",
+  "subtitulo": "Confirmación de pago y documentos de póliza",
+  "destinatario": "María Pérez",
+  "poliza": "C-6-1697",
+  "recibo": "LM-987654",
+  "referencia": "00451298",
+  "montoUsd": "25,50",
+  "montoBs": "1.275,00",
+  "fecha": "15/12/2026",
+  "urlPoliza": "https://qaapi.lamundialdeseguros.com/sis2000/poliza/C-6-1697/2026/10/",
+  "urlIngresoCaja": "https://qaapi.lamundialdeseguros.com/sis2000/ingreso_caja/25251/",
+  "aviso": "Conserve este comprobante junto con el cuadro de póliza y su ingreso de caja para futuras consultas."
+}

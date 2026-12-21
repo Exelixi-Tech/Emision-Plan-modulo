@@ -26,6 +26,7 @@ const patrimonialRoutes = require('./routes/patrimonial');
 const patrimonialSubmissionRoutes = require('./routes/patrimonialSubmission');
 const revisionPanelRoutes = require('./routes/revisionPanel');
 const postEmisionRoutes = require('./routes/postEmision');
+const paymentLinksRoutes = require('./routes/paymentLinks');
 const rcvCotizacionRoutes = require('./routes/rcvCotizacion');
 const nexusAuth      = require('./middleware/nexusAuth');
 const { reportExpressError } = require('./services/monitorReporter');
@@ -78,6 +79,10 @@ app.use('/api/patrimonial', nexusAuth, patrimonialRoutes);
 app.use('/api/patrimonial', nexusAuth, patrimonialSubmissionRoutes);
 // Emisión genérica Exélixi (product-builder → nest-api product-emission)
 app.use('/api/exelixi', nexusAuth, exelixiRoutes);
+// Callback diferido de Pagos: solo con el secreto compartido DEFERRED_NOTIFY_SECRET
+app.post('/api/payment-links/notify', paymentLinksRoutes.deferredNotifyAuth, paymentLinksRoutes.handleDeferredNotify);
+// Emisión pendiente + generación de enlace de pago diferido
+app.use('/api/payment-links', nexusAuth, paymentLinksRoutes);
 // Emitir RCV desde cotización de SysIP (cotizacionID en la metadata del token).
 app.use('/api/rcv-cotizacion', nexusAuth, rcvCotizacionRoutes);
 // Cotizaciones y emisiones La Mundial. emitGuard solo toma POST /policies/emit del flujo de cotización;
@@ -97,6 +102,9 @@ app.listen(PORT, () => {
   console.log(`[modulo-emision] LAMUNDIAL_EMISSION_APIKEY=${(process.env.LAMUNDIAL_EMISSION_APIKEY || process.env.LAMUNDIAL_APIKEY) ? 'configurada' : 'NO CONFIGURADA'}`);
   console.log(`[modulo-emision] LAMUNDIAL_BASIC_AUTH=${process.env.LAMUNDIAL_BASIC_AUTH ? 'configurada' : 'NO CONFIGURADA'}`);
   console.log(`[modulo-emision] Swagger UI → http://localhost:${PORT}/docs`);
+  if (process.env.NODE_ENV === 'production' && !String(process.env.DEFERRED_NOTIFY_SECRET || '').trim()) {
+    console.error('[modulo-emision] ADVERTENCIA: DEFERRED_NOTIFY_SECRET no configurado en producción; POST /api/payment-links/notify responderá 503.');
+  }
 
   // Fase 2: reintento automático del cobro de recibos pendientes (step cobro_error).
   // Gate POST_EMISION_REINTENTO; intervalo POST_EMISION_REINTENTO_INTERVAL_MS (def. 5 min).

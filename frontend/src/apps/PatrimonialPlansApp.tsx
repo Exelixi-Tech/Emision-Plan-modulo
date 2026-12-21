@@ -6,6 +6,7 @@ import { validatePlanReady } from '../lib/planContinue';
 import { isCotizadorFlow } from '../lib/cotizador-flow';
 import { EmissionPlanShell } from './EmissionPlanShell';
 import { getEffectiveSsoMetadata, shouldShowProductorSelector } from '../lib/productor-selector';
+import { useDeferredPaymentLink } from '../hooks/useDeferredPaymentLink';
 
 /**
  * Paso 4 — Patrimonial (Riesgos Generales, ramo 28).
@@ -16,24 +17,29 @@ export default function PatrimonialPlansApp() {
     category, selectedPlan, quoteState, quote, goTo,
   } = useWizardStore();
   const cotizador = isCotizadorFlow();
+  const deferredLink = useDeferredPaymentLink('patrimonial');
 
   useEffect(() => {
     if (cotizador) goTo(4);
   }, [cotizador, goTo]);
 
-  function handleContinuar() {
+  function ensureProductorSelected(): boolean {
     const meta = getEffectiveSsoMetadata();
-    if (shouldShowProductorSelector(meta)) {
-      const snap = useWizardStore.getState();
-      const currentProductor = snap.rcv?.cproductor ?? snap.metadataCanal?.cproductor;
-      if (!currentProductor || String(currentProductor).trim() === '80080') {
-        toast.warning(
-          'Productor requerido',
-          'Selecciona el productor al que será asociada la póliza antes de continuar.',
-        );
-        return;
-      }
+    if (!shouldShowProductorSelector(meta)) return true;
+    const snap = useWizardStore.getState();
+    const currentProductor = snap.rcv?.cproductor ?? snap.metadataCanal?.cproductor;
+    if (!currentProductor || String(currentProductor).trim() === '80080') {
+      toast.warning(
+        'Productor requerido',
+        'Selecciona el productor al que será asociada la póliza antes de continuar.',
+      );
+      return false;
     }
+    return true;
+  }
+
+  function handleContinuar() {
+    if (!ensureProductorSelected()) return;
 
     if (cotizador) {
       if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
@@ -54,6 +60,16 @@ export default function PatrimonialPlansApp() {
     window.__bridgeAdvance?.();
   }
 
+  function handleEmitPaymentLink() {
+    if (!ensureProductorSelected()) return;
+    if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
+    const snap = useWizardStore.getState();
+    void deferredLink.emitAndCreateLink({
+      plan: selectedPlan!.cplan,
+      frecuencia: snap.rcv?.frecuencia || 'A',
+    });
+  }
+
   return (
     <EmissionPlanShell
       eyebrow={cotizador ? 'Paso 02 · Cotización' : undefined}
@@ -66,6 +82,10 @@ export default function PatrimonialPlansApp() {
       helpSubject="Suscripción Patrimonial - Soporte"
       onContinuar={handleContinuar}
       continuarLabel={cotizador ? 'Ver cotización' : undefined}
+      showEmitPaymentLink={!cotizador && deferredLink.canGenerate}
+      onEmitPaymentLink={handleEmitPaymentLink}
+      emitPaymentLinkBusy={deferredLink.busy}
+      deferredLinkResult={deferredLink.cardNode}
     >
       <PatrimonialPlansStep />
     </EmissionPlanShell>
