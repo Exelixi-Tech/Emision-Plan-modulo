@@ -8,6 +8,8 @@ const express = require('express');
 const { createFuneralSubmission } = require('../services/nexusFuneralSubmission');
 const { resolveCanalKey } = require('../lib/canalKey');
 
+const { resolveBeneficiarioFinalTomador } = require('../services/beneficiarioFinal');
+
 const router = express.Router();
 
 function pickTomadorNombre(tomador) {
@@ -55,9 +57,11 @@ router.post('/submissions', async (req, res) => {
   const tomadorEmail = String(tomador.email ?? body.tomadorEmail ?? '').trim() || null;
 
   try {
+    const bfTomador = resolveBeneficiarioFinalTomador(body);
     const snapshot = {
       tomador: body.tomador ?? null,
       asegurado: body.asegurado ?? null,
+      ...(bfTomador ? { beneficiario_final: bfTomador } : {}),
       sameInsured: body.sameInsured,
       patrimoniales: body.patrimoniales ?? body.bien ?? null,
       selectedPlan: body.selectedPlan ?? null,
