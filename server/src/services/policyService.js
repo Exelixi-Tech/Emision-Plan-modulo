@@ -838,6 +838,7 @@ function mapClientError(err, stage, extra = {}) {
     case 'INVALID_PAYLOAD':
     case 'BENEFICIARIO_FINAL_REQUERIDO':
     case 'BENEFICIARIO_FINAL_INVALIDO':
+    case 'BENEFICIARIO_FINAL_DISTINTO':
       httpStatus = 400;
       break;
     case 'LAMUNDIAL_UNAUTHORIZED':

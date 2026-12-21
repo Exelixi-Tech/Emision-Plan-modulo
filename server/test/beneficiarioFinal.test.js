@@ -75,12 +75,13 @@ test('patrimoniales: beneficiario_final en la raíz del payload generalRisks', (
 
 test('errores: código BENEFICIARIO_FINAL_* se conserva (cliente RCV, personas, patrimonial)', () => {
   assert.equal(bf.isBeneficiarioFinalCode('BENEFICIARIO_FINAL_REQUERIDO'), true);
+  assert.equal(bf.isBeneficiarioFinalCode('BENEFICIARIO_FINAL_DISTINTO'), true);
   assert.equal(bf.isBeneficiarioFinalCode('OTRO'), false);
 });
 
 test('mapClientError: BENEFICIARIO_FINAL_* sale como 400 con el mensaje de nest-api', () => {
   const { testHooks, PolicyError } = require('../src/services/policyService');
-  for (const code of ['BENEFICIARIO_FINAL_REQUERIDO', 'BENEFICIARIO_FINAL_INVALIDO']) {
+  for (const code of ['BENEFICIARIO_FINAL_REQUERIDO', 'BENEFICIARIO_FINAL_INVALIDO', 'BENEFICIARIO_FINAL_DISTINTO']) {
     const err = Object.assign(new Error('Beneficiario final obligatorio para entes jurídicos'), { code, httpStatus: 400 });
     const mapped = testHooks.mapClientError(err, 'emit');
     assert.ok(mapped instanceof PolicyError);

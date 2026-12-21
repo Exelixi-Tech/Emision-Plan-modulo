@@ -8,12 +8,12 @@
  *
  * Emisión NO valida ni decide: solo normaliza la forma y lo reenvía intacto. La validación
  * (obligatoriedad, mismo cliente, BF J sin su propio BF, etc.) es de nest-api, que responde 400
- * BENEFICIARIO_FINAL_REQUERIDO / BENEFICIARIO_FINAL_INVALIDO y el mensaje llega tal cual al usuario.
+ * BENEFICIARIO_FINAL_REQUERIDO / BENEFICIARIO_FINAL_INVALIDO / BENEFICIARIO_FINAL_DISTINTO y el mensaje llega tal cual al usuario.
  * Nunca se usan claves planas *_beneficiario (son del beneficiario preferencial de RCV).
  */
 
 const BF_MAX_NIVELES = 3;
-const BF_ERROR_CODES = ['BENEFICIARIO_FINAL_REQUERIDO', 'BENEFICIARIO_FINAL_INVALIDO'];
+const BF_ERROR_CODES = ['BENEFICIARIO_FINAL_REQUERIDO', 'BENEFICIARIO_FINAL_INVALIDO', 'BENEFICIARIO_FINAL_DISTINTO'];
 
 function isBeneficiarioFinalCode(code) {
   return BF_ERROR_CODES.includes(String(code || ''));
