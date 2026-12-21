@@ -20,6 +20,10 @@ const {
 } = require('./catalogs');
 const { resolveCusuarioCoberturas } = require('./planesClient');
 const {
+  resolveBeneficiarioFinalTomador,
+  resolveBeneficiarioFinalTitular,
+} = require('./beneficiarioFinal');
+const {
   ocrRifDe,
   nombresPJ,
   resolveFechaPJ,
@@ -420,6 +424,8 @@ function buildEmissionRequest(state, cotizacion, overrides = {}) {
   const titular = sameInsured ? tomador : (state.asegurado || {});
   const cond = state.hasDriver ? state.conductor : null;
   const ben = state.hasBeneficiary ? state.beneficiario : null;
+  const bfTomador = resolveBeneficiarioFinalTomador(state);
+  const bfTitular = resolveBeneficiarioFinalTitular(state);
 
   const codes = resolveCodesFromVehicle(v);
   const ano = parseInt(String(v.año || v.ano || ''), 10) || new Date().getFullYear();
@@ -615,6 +621,10 @@ function buildEmissionRequest(state, cotizacion, overrides = {}) {
       }
     } : {}),
 
+    // Beneficiario final (J): bloque anidado; lo valida nest-api (NEST_BF_JURIDICO).
+    ...(bfTomador ? { beneficiario_final: bfTomador } : {}),
+    ...(bfTitular ? { beneficiario_final_titular: bfTitular } : {}),
+
     // Vehiculo
     marca: codes.cmarca,
     xmarca: cleanString(v.marca) || cleanString(v.cmarca) || '',
@@ -766,6 +776,8 @@ function toLaMundialEmissionPayload(p, _cotizacion) {
   body.cscanalalt = parseCanalAltOptional(p.cscanalalt);
   if (p.conductor) body.conductor = p.conductor;
   if (p.beneficiario) body.beneficiario = p.beneficiario;
+  if (p.beneficiario_final) body.beneficiario_final = p.beneficiario_final;
+  if (p.beneficiario_final_titular) body.beneficiario_final_titular = p.beneficiario_final_titular;
   if (p.coberAdicional) body.coberAdicional = String(p.coberAdicional).trim().toUpperCase();
   const cober = String(p.coberAdicional || 'RC').trim().toUpperCase();
   if (cober === 'CA' && p.tasa_ca != null && Number(p.tasa_ca) > 0) {
