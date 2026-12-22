@@ -7,19 +7,23 @@
  * un comprobante firmado por este server (ticket), nunca en texto plano editable.
  */
 const jwt = require('jsonwebtoken');
+const { puedeRetomarCotizacion } = require('./rcvEnlacePublico');
 
 /** sopoliza.cproces es NUMERIC(13). */
 const CPROCES_RE = /^\d{1,13}$/;
 const COTIZACION_ID_KEYS = ['cotizacionID', 'cotizacionId'];
 
-/** Número de la cotización en la metadata del token, o null si no viene (flujo de siempre). */
+/**
+ * Número de la cotización en la metadata del token, o null si no viene (flujo de siempre) o si, desde el enlace
+ * público, falta el ticket de Auto Casco para ese número.
+ */
 function readCotizacionId(meta) {
   if (!meta || typeof meta !== 'object') return null;
   for (const key of COTIZACION_ID_KEYS) {
     const raw = meta[key];
     if (raw == null) continue;
     const value = String(raw).trim();
-    if (CPROCES_RE.test(value) && Number(value) > 0) return value;
+    if (CPROCES_RE.test(value) && Number(value) > 0) return puedeRetomarCotizacion(meta, value) ? value : null;
   }
   return null;
 }
