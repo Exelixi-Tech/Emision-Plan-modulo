@@ -14,7 +14,7 @@ const assert = require('node:assert/strict');
 const axios = require('axios');
 const patrimonialClient = require('../src/services/patrimonialClient');
 const { filesFromDocuments, archiveExpedienteAfterEmit } = require('../src/services/expedienteArchive');
-const { handleEmit } = require('../src/routes/patrimonial');
+const { handleEmit, handleUploadRecaudo } = require('../src/routes/patrimonial');
 
 function fakeRes() {
   return {
@@ -233,4 +233,89 @@ test('handleEmit EMB con mprimaext <= 200 sin recaudos responde 201', async (t) 
   assert.equal(res.body.success, true);
   assert.equal(res.body.cnpoliza, 'EMB-200');
   assert.equal(emit.mock.callCount(), 1);
+});
+
+test('handleUploadRecaudo rechaza content-type no multipart con 400', async (t) => {
+  const postMock = t.mock.method(axios, 'post', async () => ({ status: 200, data: {} }));
+  const req = {
+    headers: { 'content-type': 'application/json' },
+    empresa: { id: 1, nombre: 'La Mundial' },
+  };
+  const res = fakeRes();
+
+  await handleUploadRecaudo(req, res);
+
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.body.success, false);
+  assert.equal(res.body.code, 'INVALID_CONTENT_TYPE');
+  assert.equal(postMock.mock.callCount(), 0);
+});
+
+test('handleUploadRecaudo reenvía multipart/form-data a upload-internal con headers internos y devuelve 200', async (t) => {
+  const prevKey = process.env.EXPEDIENTE_INTERNAL_KEY;
+  process.env.EXPEDIENTE_INTERNAL_KEY = 'secret-expediente-key';
+  t.after(() => {
+    if (prevKey === undefined) delete process.env.EXPEDIENTE_INTERNAL_KEY;
+    else process.env.EXPEDIENTE_INTERNAL_KEY = prevKey;
+  });
+
+  let capturedUrl = null;
+  let capturedBody = null;
+  let capturedOpts = null;
+  t.mock.method(axios, 'post', async (url, body, opts) => {
+    capturedUrl = url;
+    capturedBody = body;
+    capturedOpts = opts;
+    return {
+      status: 200,
+      data: {
+        success: true,
+        file: { id: 'doc-1', name: 'servicio.pdf', url: '/files/1/pendiente/servicio.pdf' },
+      },
+    };
+  });
+
+  const req = {
+    headers: {
+      'content-type': 'multipart/form-data; boundary=----Boundary123',
+      'content-length': '512',
+    },
+    empresa: { id: 42, nombre: 'La Mundial de Seguros' },
+  };
+  const res = fakeRes();
+
+  await handleUploadRecaudo(req, res);
+
+  assert.equal(capturedUrl, 'http://ocr-api.test/api/documents/upload-internal');
+  assert.equal(capturedBody, req);
+  assert.equal(capturedOpts.headers['content-type'], 'multipart/form-data; boundary=----Boundary123');
+  assert.equal(capturedOpts.headers['content-length'], '512');
+  assert.equal(capturedOpts.headers['x-expediente-key'], 'secret-expediente-key');
+  assert.equal(capturedOpts.headers['x-empresa-id'], '42');
+  assert.equal(capturedOpts.headers['x-empresa-nombre'], 'La Mundial de Seguros');
+  assert.equal(capturedOpts.maxBodyLength, 26 * 1024 * 1024);
+  assert.equal(capturedOpts.maxContentLength, 26 * 1024 * 1024);
+  assert.equal(capturedOpts.timeout, 30000);
+  assert.equal(typeof capturedOpts.validateStatus, 'function');
+  assert.equal(res.statusCode, 200);
+  assert.equal(res.body.success, true);
+  assert.equal(res.body.file.url, '/files/1/pendiente/servicio.pdf');
+});
+
+test('handleUploadRecaudo responde 502 OCR_UPLOAD_UNAVAILABLE si falla la comunicación con OCR', async (t) => {
+  t.mock.method(axios, 'post', async () => {
+    throw new Error('connect ECONNREFUSED');
+  });
+
+  const req = {
+    headers: { 'content-type': 'multipart/form-data; boundary=----Boundary123' },
+    empresa: { id: 1, nombre: 'La Mundial' },
+  };
+  const res = fakeRes();
+
+  await handleUploadRecaudo(req, res);
+
+  assert.equal(res.statusCode, 502);
+  assert.equal(res.body.success, false);
+  assert.equal(res.body.code, 'OCR_UPLOAD_UNAVAILABLE');
 });
