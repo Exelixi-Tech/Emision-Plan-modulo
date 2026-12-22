@@ -1,5 +1,6 @@
-import axios, { AxiosError } from 'axios';
+import { AxiosError } from 'axios';
 import type { RecaudoAdicionalDocKey, RecaudoAdicionalFile } from '../types';
+import { api } from './api';
 import { getNexusToken } from './nexus-token-client';
 
 interface OcrDocumentUploadResponse {
@@ -20,13 +21,6 @@ export async function uploadEmbarcacionRecaudo(
   docType: RecaudoAdicionalDocKey,
   cedulaTitular?: string,
 ): Promise<RecaudoAdicionalFile> {
-  const ocrApiBase =
-    (import.meta.env.VITE_OCR_API_BASE as string | undefined)?.replace(/\/$/, '') || '/ocr/api';
-  const token =
-    getNexusToken('nexus_access_token_ocr')
-    || getNexusToken('nexus_access_token_emision')
-    || getNexusToken('nexus_access_token');
-
   const form = new FormData();
   form.append('file', file);
   form.append('docType', docType);
@@ -35,16 +29,19 @@ export async function uploadEmbarcacionRecaudo(
     form.append('cedulaTitular', trimmedCedula);
   }
 
-  const headers: Record<string, string> = {};
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
+  const emisionToken = getNexusToken('nexus_access_token_emision');
+  const fallbackToken = !emisionToken ? getNexusToken('nexus_access_token') : null;
 
   try {
-    const response = await axios.post<OcrDocumentUploadResponse>(
-      `${ocrApiBase}/documents/upload`,
+    const response = await api.post<OcrDocumentUploadResponse>(
+      '/patrimonial/recaudos',
       form,
-      { headers },
+      {
+        headers: {
+          'Content-Type': undefined,
+          ...(fallbackToken ? { Authorization: `Bearer ${fallbackToken}` } : {}),
+        },
+      },
     );
     const data = response.data;
     const uploadedUrl = typeof data?.file?.url === 'string' ? data.file.url.trim() : '';
