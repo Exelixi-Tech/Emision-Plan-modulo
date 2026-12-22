@@ -8,6 +8,7 @@
  *   POST /api/patrimonial/generalRisks         → alias directo para emisión
  */
 const express = require('express');
+const axios = require('axios');
 const patrimonialClient = require('../services/patrimonialClient');
 const nestApiClient = require('../services/nestApiClient');
 const { mapWizardToGeneralRisksEmitDto } = require('../services/patrimonialMapper');
@@ -653,8 +654,76 @@ async function handleEmit(req, res) {
 router.post('/emision', handleEmit);
 router.post('/generalRisks', handleEmit);
 
+// ── POST /recaudos ──────────────────────────────────────────────────────────
+async function handleUploadRecaudo(req, res) {
+  const rawContentType = req.headers?.['content-type'];
+  const contentType = Array.isArray(rawContentType) ? rawContentType[0] : String(rawContentType || '');
+  if (!/^multipart\/form-data\b/i.test(contentType.trim())) {
+    return res.status(400).json({
+      success: false,
+      code: 'INVALID_CONTENT_TYPE',
+      message: 'Se requiere multipart/form-data para subir recaudos.',
+    });
+  }
+
+  const ocrBase = String(process.env.OCR_API_URL || 'http://127.0.0.1:4001').replace(/\/$/, '');
+  const headers = {
+    'content-type': contentType,
+  };
+  const contentLength = req.headers?.['content-length'];
+  if (contentLength != null && String(contentLength).trim() !== '') {
+    headers['content-length'] = String(contentLength).trim();
+  }
+  const internalKey = process.env.EXPEDIENTE_INTERNAL_KEY;
+  if (internalKey) {
+    headers['x-expediente-key'] = internalKey;
+  }
+  const empresaId = req.empresa?.id != null ? String(req.empresa.id).trim() : '';
+  if (empresaId) {
+    headers['x-empresa-id'] = empresaId;
+  }
+  const empresaNombre = req.empresa?.nombre != null ? String(req.empresa.nombre).trim() : '';
+  if (empresaNombre) {
+    headers['x-empresa-nombre'] = empresaNombre;
+  }
+
+  try {
+    const upstream = await axios.post(
+      `${ocrBase}/api/documents/upload-internal`,
+      req,
+      {
+        headers,
+        maxBodyLength: 26 * 1024 * 1024,
+        maxContentLength: 26 * 1024 * 1024,
+        timeout: 30000,
+        validateStatus: () => true,
+      },
+    );
+    const payload = upstream.data && typeof upstream.data === 'object'
+      ? upstream.data
+      : {
+        success: upstream.status >= 200 && upstream.status < 300,
+        message: typeof upstream.data === 'string' && upstream.data.trim()
+          ? upstream.data.trim()
+          : 'Respuesta inesperada del servicio documental.',
+      };
+    return res.status(upstream.status).json(payload);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    console.error('[patrimonial/recaudos]', msg);
+    return res.status(502).json({
+      success: false,
+      code: 'OCR_UPLOAD_UNAVAILABLE',
+      message: 'No se pudo subir el recaudo al servicio documental.',
+    });
+  }
+}
+
+router.post('/recaudos', handleUploadRecaudo);
+
 module.exports = router;
 module.exports.handleEmit = handleEmit;
 module.exports.handleQuote = handleQuote;
+module.exports.handleUploadRecaudo = handleUploadRecaudo;
 // Expuesto solo para pruebas.
 module.exports.patrimonialCanalMeta = patrimonialCanalMeta;
