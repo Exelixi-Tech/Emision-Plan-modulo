@@ -28,6 +28,23 @@ function pickTomadorNombre(tomador) {
   return n || String(tomador.razonSocial ?? '').trim();
 }
 
+/**
+ * R-100444: quién emite, para el aviso informativo al intermediario cuando la solicitud pasa por mesa técnica.
+ * Solo códigos (Nexus/nest-api resuelven correo y nombre). Prefiere los datos del token verificado
+ * (req.nexusMetadata) sobre lo que mande el cliente en metadataCanal.
+ */
+const INTERMEDIARIO_KEYS = ['cgestor', 'cgestor_in', 'ccanalalt', 'ccanalalt_in', 'cproductor', 'cusuario'];
+function pickIntermediario(verified, metadata) {
+  const out = {};
+  for (const k of INTERMEDIARIO_KEYS) {
+    const v = [verified?.[k], metadata?.[k]]
+      .map((x) => (x != null ? String(x).trim() : ''))
+      .find(Boolean);
+    if (v) out[k] = v;
+  }
+  return out;
+}
+
 function positiveCramo(value) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : null;
@@ -280,6 +297,7 @@ router.post('/submissions', async (req, res) => {
       premiumAdjust: premiumAdjust ?? null,
       documents: body.documents ?? null,
       metadataCanal: body.metadataCanal ?? metadata,
+      intermediario: pickIntermediario(req.nexusMetadata, metadata),
       product: 'funerario',
       /** Producto real para los correos (Nexus lo lee del snapshot). */
       productLabel: productLabelFromMeta(body.metadataCanal ?? metadata),
@@ -383,3 +401,4 @@ router.post('/submissions', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.pickIntermediario = pickIntermediario;
