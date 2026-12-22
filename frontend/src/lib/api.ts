@@ -13,7 +13,7 @@ import {
   resolveGestorForQuery,
 } from './sso-metadata';
 
-const api = axios.create({ baseURL: moduleApiBase() });
+export const api = axios.create({ baseURL: moduleApiBase() });
 
 const NEXUS_TOKEN_KEY = 'nexus_access_token_emision';
 attachNexusTokenAxios(api, NEXUS_TOKEN_KEY);
