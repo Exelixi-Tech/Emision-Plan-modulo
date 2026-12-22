@@ -573,6 +573,7 @@ async function handleEmit(req, res) {
     });
     void avisarCobroPorWhatsapp({
       flujo: 'patrimonial/emision',
+      centidad: (state.metadataCanal || {}).centidad,
       telefono: state.tomador?.telefono,
       nombre: state.tomador?.nombre,
       apellido: state.tomador?.apellido,

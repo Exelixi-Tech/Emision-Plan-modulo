@@ -8,6 +8,7 @@
  * cobro fallido) no hay comprobante que mandar.
  */
 const { sendPolicyWhatsappViaNestApi } = require('./nestApiClient');
+const { esEmisionPorCanal, MOTIVO_SIN_AVISO_CANAL } = require('../lib/emisionPorCanal');
 
 const str = (v) => String(v ?? '').trim();
 
@@ -18,6 +19,7 @@ const str = (v) => String(v ?? '').trim();
  *   urlIngresoCaja?: string,
  *   metadata?: { cobro?: { mpago?: number, fpago?: string } },
  *   flujo?: string,
+ *   centidad?: string,   // 'C' (canal o punto de comercialización): no se avisa
  * }} p
  * @param {{ enviar?: Function }} [deps]
  * @returns {Promise<{ sent: boolean, reason?: string }>} nunca rechaza
@@ -26,6 +28,7 @@ async function avisarCobroPorWhatsapp(p, deps = {}) {
   const enviar = deps.enviar || sendPolicyWhatsappViaNestApi;
   const flujo = p.flujo || 'emision';
   try {
+    if (esEmisionPorCanal(p.centidad)) return { sent: false, reason: MOTIVO_SIN_AVISO_CANAL };
     const { emission = {}, metadata = {} } = p;
     if (!str(p.urlIngresoCaja)) return { sent: false, reason: 'sin ingreso de caja (cobro no registrado)' };
     if (!str(p.telefono)) return { sent: false, reason: 'sin teléfono del tomador' };
@@ -44,6 +47,7 @@ async function avisarCobroPorWhatsapp(p, deps = {}) {
       fecha: cobro.fpago || undefined,
       urlpoliza: str(emission.urlpoliza),
       url_ingreso_caja: str(p.urlIngresoCaja),
+      ...(str(p.centidad) ? { centidad: str(p.centidad) } : {}),
     });
     const res = raw?.data && typeof raw.data === 'object' ? { ...raw, ...raw.data } : raw || {};
     if (res.sent) {

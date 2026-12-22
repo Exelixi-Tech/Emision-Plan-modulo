@@ -6,6 +6,7 @@
  */
 const crypto = require('crypto');
 const express = require('express');
+const { esEmisionPorCanal, avisoOmitidoPorCanal } = require('../lib/emisionPorCanal');
 const jwt = require('jsonwebtoken');
 const emisionRoutes = require('./emision');
 const personasRoutes = require('./personas');
@@ -328,6 +329,7 @@ function createPaymentLinksRouter(deps = {}) {
   }
 
   async function dispatchPendingLinkNotifications({
+    centidad,
     toPhone,
     toEmail,
     insuredName,
@@ -337,6 +339,7 @@ function createPaymentLinksRouter(deps = {}) {
     dueDate,
     checkoutUrl,
   }) {
+    if (esEmisionPorCanal(centidad)) return { whatsapp: avisoOmitidoPorCanal(), email: avisoOmitidoPorCanal() };
     const safeWhatsapp = Promise.resolve()
       .then(() => sendWhatsappFn({
         toPhone,
@@ -405,6 +408,7 @@ function createPaymentLinksRouter(deps = {}) {
     }
     const session = await createSessionFn(checkoutBody, { publicOriginHint });
     const { whatsapp, email } = await dispatchPendingLinkNotifications({
+      centidad: meta?.centidad,
       toPhone: targetPhone,
       toEmail: targetEmail,
       insuredName,
@@ -852,7 +856,11 @@ function createPaymentLinksRouter(deps = {}) {
       const reference = String(pay.reference || pay.transactionId || pay.xreferencia || '').trim();
       const paidDate = pay.paidOn || pay.fpago || pay.verifiedOn || new Date();
 
-      const [whatsapp, email] = await Promise.all([
+      // Pólizas de canal o punto de comercialización (centidad C): sin WhatsApp ni correo de pago recibido.
+      const centidadCanal = p.centidad ?? body.centidad ?? chk?.centidad;
+      const [whatsapp, email] = esEmisionPorCanal(centidadCanal)
+        ? [avisoOmitidoPorCanal(), avisoOmitidoPorCanal()]
+        : await Promise.all([
         Promise.resolve()
           .then(() => sendPagoRecibidoWhatsappFn({
             toPhone,
