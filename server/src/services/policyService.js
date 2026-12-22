@@ -659,6 +659,7 @@ async function quoteAndEmit(state, overrides = {}) {
   // WhatsApp del cobro (plantilla «pago recibido»): no se espera ni bloquea la emisión.
   void avisarCobroPorWhatsapp({
     flujo: 'Policy',
+    centidad: state?.metadataCanal?.centidad ?? payload?.centidad,
     telefono: payload.telefono_tomador || payload.xtelefono_tomador || state?.tomador?.telefono,
     nombre: payload.nombre_tomador || payload.xnombre_tomador,
     apellido: payload.apellido_tomador || payload.xapellido_tomador,

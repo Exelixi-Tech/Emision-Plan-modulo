@@ -40,3 +40,23 @@ test('nunca rechaza: un fallo de red o sent:false solo se informa', async () => 
   const rechazo = await avisarCobroPorWhatsapp(base, { enviar: async () => ({ data: { sent: false, reason: 'sin teléfono móvil válido' } }) });
   assert.deepEqual(rechazo, { sent: false, reason: 'sin teléfono móvil válido' });
 });
+
+test("centidad 'C' (canal o punto de comercialización): no llama a nest-api y devuelve el motivo", async () => {
+  for (const c of ['C', ' c ']) {
+    let llamadas = 0;
+    const r = await avisarCobroPorWhatsapp({ ...base, centidad: c }, { enviar: async () => { llamadas++; return {}; } });
+    assert.equal(r.sent, false);
+    assert.match(r.reason, /canal o punto de comercialización/);
+    assert.equal(llamadas, 0);
+  }
+});
+
+test("centidad 'P' o ausente: sigue avisando y reenvía la centidad al Core", async () => {
+  let enviado;
+  const r = await avisarCobroPorWhatsapp({ ...base, centidad: 'P' }, { enviar: async (b) => { enviado = b; return { data: { sent: true } }; } });
+  assert.equal(r.sent, true);
+  assert.equal(enviado.centidad, 'P');
+  const r2 = await avisarCobroPorWhatsapp(base, { enviar: async (b) => { enviado = b; return { data: { sent: true } }; } });
+  assert.equal(r2.sent, true);
+  assert.equal('centidad' in enviado, false);
+});

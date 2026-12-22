@@ -731,6 +731,7 @@ router.post('/emision', async (req, res) => {
       console.log(`[personas/emision] URL ingreso caja: ${url_ingreso_caja}`);
       void avisarCobroPorWhatsapp({
         flujo: 'personas/emision',
+        centidad: (state.metadataCanal || {}).centidad,
         telefono: state.tomador?.telefono,
         nombre: state.tomador?.nombre,
         apellido: state.tomador?.apellido,
