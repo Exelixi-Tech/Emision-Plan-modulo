@@ -14,8 +14,12 @@ const http = require('http');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
+const jwt = require('jsonwebtoken');
 
 const lib = require('../src/lib/rcvCotizacion');
+
+/** Usuario interno de SysIP: retoma la cotización sin el ticket del enlace público. */
+const USUARIO_INTERNO = '1234';
 const { buildCotizacionEmission } = require('../src/services/rcvCotizacionMapper');
 const { validateEmissionPayload } = require('../src/services/policyValidator');
 const { _internal: { todayYmd } } = require('../src/services/policyMapper');
@@ -94,13 +98,32 @@ function clientState(extra = {}) {
 // ── Puras ────────────────────────────────────────────────────────────────────
 
 test('readCotizacionId: solo número válido de la metadata', () => {
-  assert.equal(lib.readCotizacionId({ cotizacionID: '4512345' }), '4512345');
-  assert.equal(lib.readCotizacionId({ cotizacionID: 4512345 }), '4512345');
+  assert.equal(lib.readCotizacionId({ cusuario: USUARIO_INTERNO, cotizacionID: '4512345' }), '4512345');
+  assert.equal(lib.readCotizacionId({ cusuario: USUARIO_INTERNO, cotizacionID: 4512345 }), '4512345');
   assert.equal(lib.readCotizacionId({}), null);
   assert.equal(lib.readCotizacionId(null), null);
-  assert.equal(lib.readCotizacionId({ cotizacionID: 'abc' }), null);
-  assert.equal(lib.readCotizacionId({ cotizacionID: '0' }), null);
-  assert.equal(lib.readCotizacionId({ cotizacionID: '12345678901234' }), null);
+  assert.equal(lib.readCotizacionId({ cusuario: USUARIO_INTERNO, cotizacionID: 'abc' }), null);
+  assert.equal(lib.readCotizacionId({ cusuario: USUARIO_INTERNO, cotizacionID: '0' }), null);
+  assert.equal(lib.readCotizacionId({ cusuario: USUARIO_INTERNO, cotizacionID: '12345678901234' }), null);
+});
+
+test('readCotizacionId: el usuario genérico (enlace público) sin ticket no retoma la cotización', () => {
+  assert.equal(lib.readCotizacionId({ cusuario: '7', cotizacionID: '4512345' }), null);
+  assert.equal(lib.readCotizacionId({ cotizacionID: '4512345' }), null);
+});
+
+test('readCotizacionId: el usuario genérico con el ticket de Auto Casco para ese número sí retoma', (t) => {
+  const secreto = 'clave-compartida-de-prueba-0123456789';
+  const anterior = process.env.RCV_ENLACE_PUBLICO_SECRET;
+  process.env.RCV_ENLACE_PUBLICO_SECRET = secreto;
+  t.after(() => {
+    if (anterior === undefined) delete process.env.RCV_ENLACE_PUBLICO_SECRET;
+    else process.env.RCV_ENLACE_PUBLICO_SECRET = anterior;
+  });
+  const cotizacionTicket = jwt.sign({ typ: 'rcv_enlace_publico', cotizacionID: '4512345' }, secreto, { algorithm: 'HS256' });
+
+  assert.equal(lib.readCotizacionId({ cusuario: '7', cotizacionID: '4512345', cotizacionTicket }), '4512345');
+  assert.equal(lib.readCotizacionId({ cusuario: '7', cotizacionID: '4512346', cotizacionTicket }), null);
 });
 
 test('primer recibo mensual: RCV básico completo + resto ÷ 12, USD a 2 decimales antes de Bs', () => {
@@ -335,7 +358,7 @@ test('rutas sin cotizacionID en el token: 403 y /policies/emit sigue al RCV de s
 test('cotización no emitible (casco): se muestra el motivo y no deja preparar el pago', async () => {
   const calls = newCalls();
   const cot = cotizacionMock({ emitible: false, motivos: [{ codigo: 'CASCO', mensaje: 'Incluye casco' }], opciones: [{ opcion: 1, primaUsd: 500, soloRcv: false, coberturas: [] }] });
-  const { call, close } = setupApp({ metadata: { cotizacionID: '4512345' }, cotizacion: cot, calls });
+  const { call, close } = setupApp({ metadata: { cusuario: USUARIO_INTERNO, cotizacionID: '4512345' }, cotizacion: cot, calls });
   try {
     const actual = await call('GET', '/api/rcv-cotizacion/actual');
     assert.equal(actual.status, 200);
@@ -355,7 +378,7 @@ test('cotización no emitible (casco): se muestra el motivo y no deja preparar e
 test('cotización inexistente: 404 COTIZACION_NO_EXISTE', async () => {
   const calls = newCalls();
   const { call, close } = setupApp({
-    metadata: { cotizacionID: '1' },
+    metadata: { cusuario: USUARIO_INTERNO, cotizacionID: '1' },
     cotizacion: () => { const e = new Error('No existe la cotización 1.'); e.code = 'COTIZACION_NO_EXISTE'; e.httpStatus = 404; throw e; },
     calls,
   });
@@ -370,7 +393,7 @@ test('cotización inexistente: 404 COTIZACION_NO_EXISTE', async () => {
 
 test('flujo completo: vista → checkout (1er recibo) → emisión post-pago con cproces/ccerti/mprima_esperada', async () => {
   const calls = newCalls();
-  const { call, close } = setupApp({ metadata: { cotizacionID: '4512345', centidad: 'P', citem: '80080' }, cotizacion: cotizacionMock(), calls });
+  const { call, close } = setupApp({ metadata: { cusuario: USUARIO_INTERNO, cotizacionID: '4512345', centidad: 'P', citem: '80080' }, cotizacion: cotizacionMock(), calls });
   try {
     const actual = await call('GET', '/api/rcv-cotizacion/actual');
     assert.equal(actual.status, 200);
@@ -454,7 +477,7 @@ test('emitir como pendiente: sin rol 402; admin o productor emite sin cobro (rec
     rcv: { frecuencia: 'A', cotizacionRcv: { ticket } },
     paymentVerified: false,
   };
-  for (const metadata of [{ cotizacionID: '4512345' }, { cotizacionID: '4512345', cproductor: '80080' }, { cotizacionID: '4512345', origen: 'marketplace', crol: '1' }]) {
+  for (const metadata of [{ cusuario: USUARIO_INTERNO, cotizacionID: '4512345' }, { cusuario: USUARIO_INTERNO, cotizacionID: '4512345', cproductor: '80080' }, { cusuario: USUARIO_INTERNO, cotizacionID: '4512345', origen: 'marketplace', crol: '1' }]) {
     const calls = newCalls();
     const app = setupApp({ metadata, cotizacion: cotizacionMock(), calls });
     try {
@@ -466,7 +489,7 @@ test('emitir como pendiente: sin rol 402; admin o productor emite sin cobro (rec
       app.close();
     }
   }
-  for (const metadata of [{ cotizacionID: '4512345', crol: '1' }, { cotizacionID: '4512345', centidad: 'P', cproductor: '12345' }, { cotizacionID: '4512345', origen: 'backoffice' }]) {
+  for (const metadata of [{ cusuario: USUARIO_INTERNO, cotizacionID: '4512345', crol: '1' }, { cusuario: USUARIO_INTERNO, cotizacionID: '4512345', centidad: 'P', cproductor: '12345' }, { cusuario: USUARIO_INTERNO, cotizacionID: '4512345', origen: 'backoffice' }]) {
     const calls = newCalls();
     const app = setupApp({ metadata, cotizacion: cotizacionMock(), calls });
     try {
@@ -497,7 +520,7 @@ test('token de Pagos sin cotizacionID: emite con el comprobante; token con otra 
   } finally {
     app.close();
   }
-  app = setupApp({ metadata: { cotizacionID: '777' }, cotizacion: cotizacionMock(), calls: newCalls() });
+  app = setupApp({ metadata: { cusuario: USUARIO_INTERNO, cotizacionID: '777' }, cotizacion: cotizacionMock(), calls: newCalls() });
   try {
     const otra = await app.call('POST', '/api/policies/emit', { state });
     assert.equal(otra.status, 403);
@@ -510,7 +533,7 @@ test('errores del SP (400 con code) se devuelven con texto claro', async () => {
   for (const code of ['COTIZACION_NO_EXISTE', 'COTIZACION_EMITIDA', 'COTIZACION_NO_COINCIDE']) {
     const calls = newCalls();
     const { call, close } = setupApp({
-      metadata: { cotizacionID: '4512345' },
+      metadata: { cusuario: USUARIO_INTERNO, cotizacionID: '4512345' },
       cotizacion: cotizacionMock(),
       calls,
       emitImpl: () => {
@@ -538,7 +561,7 @@ test('errores del SP (400 con code) se devuelven con texto claro', async () => {
 
 test('token con cotizacionID pero state sin comprobante: no cae a la emisión de siempre', async () => {
   const calls = newCalls();
-  const { call, close } = setupApp({ metadata: { cotizacionID: '4512345' }, cotizacion: cotizacionMock(), calls });
+  const { call, close } = setupApp({ metadata: { cusuario: USUARIO_INTERNO, cotizacionID: '4512345' }, cotizacion: cotizacionMock(), calls });
   try {
     const res = await call('POST', '/api/policies/emit', { state: { ...clientState(), paymentVerified: true } });
     assert.equal(res.status, 400);
