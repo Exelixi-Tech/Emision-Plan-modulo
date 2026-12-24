@@ -31,6 +31,7 @@ import {
   resolveEmbarcacionUsoCategoria,
 } from '../../lib/embarcaciones-plans';
 import { uploadEmbarcacionRecaudo } from '../../lib/embarcaciones-recaudos-api';
+import { resolveFrecuenciaAmounts } from '../../lib/frecuencia';
 
 /** Convierte un PlanRcv de la API al tipo Plan del wizard. */
 function apiPlanToWizardPlan(p: PlanRcv): Plan {
@@ -306,6 +307,12 @@ export function PatrimonialPlansStep() {
   const isLoadingQuote = quoteState === 'loading';
   const hasRealQuote = quoteState === 'ready' && Boolean(quote);
   const annualUsd = hasRealQuote ? quote!.mprimaext : 0;
+  const freqAmounts = resolveFrecuenciaAmounts(hasRealQuote ? quote : null, activeFrecuencia, {
+    quoteBasis: 'annual-total',
+  });
+  const isFraccionado = hasRealQuote && freqAmounts.cuotas > 1;
+  const displayUsd = isFraccionado ? freqAmounts.installmentUsd : annualUsd;
+  const displayVes = isFraccionado ? freqAmounts.installmentVes : (quote?.mprima ?? 0);
   const showExtraRecaudos = hasRealQuote && requiresEmbarcacionesExtraDocs(esEmbarcacion, annualUsd);
 
   return (
@@ -484,16 +491,21 @@ export function PatrimonialPlansStep() {
                     </span>
                   ) : (
                     <span className="text-4xl sm:text-5xl font-display font-black gradient-text-indigo leading-none tabular-nums">
-                      <AnimatedCounter value={annualUsd} duration={500} decimals={hasRealQuote ? 2 : 0} />
+                      <AnimatedCounter value={displayUsd} duration={500} decimals={hasRealQuote ? 2 : 0} />
                     </span>
                   )}
                 </div>
                 <p className="text-[0.7rem] text-slate-500 font-semibold mt-1 uppercase">
-                  / {activeFrecuencia === 'A' ? 'año' : activeFrecuencia === 'M' ? 'mes' : activeFrecuencia === 'S' ? 'semestre' : activeFrecuencia === 'T' ? 'trimestre' : 'cuota'}
+                  {freqAmounts.periodSuffix}
                 </p>
-                {hasRealQuote && quote && quote.mprima > 0 && (
+                {hasRealQuote && displayVes > 0 && (
                   <p className="text-[0.65rem] font-bold text-indigo-700/80 mt-1.5 tabular-nums">
-                    ≈ Bs {quote.mprima.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    ≈ Bs {displayVes.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  </p>
+                )}
+                {isFraccionado && freqAmounts.annualUsd > 0 && (
+                  <p className="text-[0.65rem] font-semibold text-slate-500 mt-1 tabular-nums">
+                    Prima anual: ${freqAmounts.annualUsd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · {freqAmounts.cuotas} cuotas
                   </p>
                 )}
               </div>
