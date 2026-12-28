@@ -11,6 +11,7 @@ const { validateEmissionPayload } = require('./policyValidator');
 const { buildCotizacionEmission, buildCotizacionState } = require('./rcvCotizacionMapper');
 const { _internal: { todayYmd } } = require('./policyMapper');
 const lib = require('../lib/rcvCotizacion');
+const { resolvePrimaCuotaInicial } = require('./rcvFraccionadoService');
 
 class CotizacionFlowError extends Error {
   constructor(code, message, httpStatus = 400, extra = {}) {
@@ -52,8 +53,21 @@ async function frecuenciasDelPlan(cotizacion) {
   }
 }
 
-function vistaOpcion(o) {
-  const r = lib.resumenOpcion(o);
+/**
+ * R-100229: RCV básico que va completo en la 1ª cuota; 0 si el plan/productor de la cotización está en el
+ * parámetro RCV_FRACCIONADO (el RCV se reparte parejo entre las cuotas, igual que el recibo del SP).
+ */
+async function resumenOpcionEfectivo(cotizacion, opcion, nexusMetadata) {
+  const r = lib.resumenOpcion(opcion);
+  const rcvBasicoUsd = await resolvePrimaCuotaInicial(r.rcvBasicoUsd, {
+    cramo: ramoDe(cotizacion),
+    cplan: cotizacion?.plan?.codigo,
+    cproductor: cotizacion?.productor?.codigo ?? nexusMetadata?.cproductor,
+  });
+  return { ...r, rcvBasicoUsd };
+}
+
+function vistaOpcion(o, r = lib.resumenOpcion(o)) {
   return {
     opcion: Number(o.opcion),
     primaUsd: r.annualUsd,
@@ -63,7 +77,7 @@ function vistaOpcion(o) {
 }
 
 /** Pantalla 1: cotización + si se puede emitir + opciones Solo RCV + frecuencias del plan. */
-async function getVista(cproces) {
+async function getVista(cproces, nexusMetadata) {
   const cotizacion = await client.getCotizacionAuto(cproces);
   const motivos = lib.motivosNoEmitible(cotizacion);
   const emitible = motivos.length === 0;
@@ -80,7 +94,9 @@ async function getVista(cproces) {
     cotizacion,
     emitible,
     motivos,
-    opciones: lib.opcionesSoloRcv(cotizacion).map(vistaOpcion),
+    opciones: await Promise.all(lib.opcionesSoloRcv(cotizacion).map(
+      async (o) => vistaOpcion(o, await resumenOpcionEfectivo(cotizacion, o, nexusMetadata)),
+    )),
     frecuencias: emitible ? await frecuenciasDelPlan(cotizacion) : [],
     vigenciaEmision: lib.resolveVigenciaEmision(cotizacion.vigencia, todayYmd()),
     ptasa,
@@ -113,7 +129,7 @@ function pickOpcion(cotizacion, opcion) {
  * Pantalla 3 → Pagos: valida de nuevo la cotización y la placa, toma la tasa del día, calcula el primer
  * recibo y firma el comprobante que Pagos devolverá al emitir.
  */
-async function prepararPago(cproces, { opcion, frecuencia, vehicle, tomador } = {}) {
+async function prepararPago(cproces, { opcion, frecuencia, vehicle, tomador, nexusMetadata } = {}) {
   const cotizacion = await client.getCotizacionAuto(cproces);
   assertEmitible(cotizacion);
   const opt = pickOpcion(cotizacion, opcion);
@@ -153,7 +169,7 @@ async function prepararPago(cproces, { opcion, frecuencia, vehicle, tomador } = 
   }
 
   const ptasa = await client.getTasaBcv(todayYmd());
-  const { annualUsd, rcvBasicoUsd } = lib.resumenOpcion(opt);
+  const { annualUsd, rcvBasicoUsd } = await resumenOpcionEfectivo(cotizacion, opt, nexusMetadata);
   const montos = lib.computePrimerRecibo({ annualUsd, rcvBasicoUsd, frecuencia: freq, ptasa });
   const ticket = lib.signTicket({ cproces: cotizacion.cproces ?? cproces, opcion: opt.opcion, frecuencia: freq, primaUsd: annualUsd });
   if (!ticket) {
@@ -287,7 +303,7 @@ async function emitirDesdeCotizacion({ tokenCproces, state, tokenMetadata }) {
     throw mapEmitError(err, { internalPolicyId: metadata.internalPolicyId });
   }
 
-  const { annualUsd, rcvBasicoUsd } = lib.resumenOpcion(opcion);
+  const { annualUsd, rcvBasicoUsd } = await resumenOpcionEfectivo(cotizacion, opcion, tokenMetadata);
   const montos = lib.computePrimerRecibo({ annualUsd, rcvBasicoUsd, frecuencia, ptasa });
   let url_ingreso_caja;
   if (emission.cnrecibo) {

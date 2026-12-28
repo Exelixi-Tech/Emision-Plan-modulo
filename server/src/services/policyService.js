@@ -46,6 +46,7 @@ const {
 const { resolveCategoriaUsoFromVinma, resolveUsageCategory } = require('./catalogs');
 const { validateEmissionPayload } = require('./policyValidator');
 const { resolveCusuarioCoberturas } = require('./planesClient');
+const { resolvePrimaCuotaInicial } = require('./rcvFraccionadoService');
 
 /** URL del PDF conductor accesible desde el navegador del cliente (HTTPS público). */
 function isLocalNestDocumentUrl(url) {
@@ -386,7 +387,12 @@ async function quote(state, overrides = {}) {
 
     // RCV obligatoria (Daños a personas y a cosas): se cobra completa en la cuota inicial si la frecuencia
     // no es anual; sp_genera_coberturas_recibos_auto_rcv_nexus reparte los recibos con la misma regla.
-    const primaCuotaInicial = Number(breakdown?.primaCuotaInicial ?? 0);
+    // R-100229: si el plan/productor está en el parámetro RCV_FRACCIONADO, el RCV se reparte parejo (0).
+    const primaCuotaInicial = Number(await resolvePrimaCuotaInicial(Number(breakdown?.primaCuotaInicial ?? 0), {
+      cramo: payload.cramo || parseInt(process.env.LAMUNDIAL_RAMO || '18', 10),
+      cplan: payload.cplan,
+      cproductor: payload.cproductor ?? enrichedState.metadataCanal?.cproductor,
+    }));
 
     return {
       mprima,
