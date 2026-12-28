@@ -13,6 +13,7 @@ delete process.env.LAMUNDIAL_RAMO;
 const http = require('http');
 const test = require('node:test');
 const assert = require('node:assert/strict');
+require('../src/services/rcvFraccionadoService').__setLoaderForTests(async () => null); // sin BD en tests
 const express = require('express');
 
 const lib = require('../src/lib/rcvCotizacion');
@@ -611,5 +612,38 @@ test('pago: paymentVerified sin método verificable (o sin captura) no emite con
     } finally {
       app.close();
     }
+  }
+});
+
+test('R-100229: plan/productor en RCV_FRACCIONADO => rcvBasicoUsd 0 y cuotas parejas; sin coincidencia => sin cambio', async () => {
+  const fracc = require('../src/services/rcvFraccionadoService');
+  const param = (productores) => JSON.stringify({ planes: [{ cramo: 18, cplan: 'RCVBAS', productores }] });
+  try {
+    for (const [productores, esperado] of [[[1234], true], [[], true], [[999], false]]) {
+      fracc.__setLoaderForTests(async () => param(productores));
+      const calls = newCalls();
+      const { call, close } = setupApp({ metadata: { cotizacionID: '4512345', centidad: 'P', citem: '80080' }, cotizacion: cotizacionMock(), calls });
+      try {
+        const actual = await call('GET', '/api/rcv-cotizacion/actual');
+        assert.equal(actual.body.opciones[0].rcvBasicoUsd, esperado ? 0 : 36.98);
+        const checkout = await call('POST', '/api/rcv-cotizacion/checkout', {
+          opcion: 1, frecuencia: 'M', vehicle: { placa: 'ab-123-cd', serial: '9BRBL3HE0L0123456' },
+          tomador: { cprofesion: 12, cocupacion: 34 },
+        });
+        assert.equal(checkout.status, 200);
+        assert.equal(checkout.body.quote.primaCuotaInicial, esperado ? 0 : 36.98);
+        assert.equal(checkout.body.montos.primerUsd, esperado ? 10.04 : 43.94);
+        // Anual no cambia nunca.
+        const anual = await call('POST', '/api/rcv-cotizacion/checkout', {
+          opcion: 1, frecuencia: 'A', vehicle: { placa: 'ab-123-cd', serial: '9BRBL3HE0L0123456' },
+          tomador: { cprofesion: 12, cocupacion: 34 },
+        });
+        assert.equal(anual.body.montos.primerUsd, 120.5);
+      } finally {
+        close();
+      }
+    }
+  } finally {
+    fracc.__setLoaderForTests(async () => null);
   }
 });
