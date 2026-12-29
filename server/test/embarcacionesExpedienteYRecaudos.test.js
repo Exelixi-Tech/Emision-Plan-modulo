@@ -404,6 +404,26 @@ test('normalizeOcrFilePath y filesFromDocuments aceptan solo rutas OCR válidas 
   ]);
 });
 
+test('normalizeOcrFilePath registra console.warn con motivo y fragmento sin host/query al descartar URLs', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+
+  assert.equal(normalizeOcrFilePath('./files/x.pdf'), null);
+  assert.equal(normalizeOcrFilePath('https://evil.example/files/rif.pdf?token=SECRETO'), null);
+  assert.equal(normalizeOcrFilePath('/files/../etc/passwd'), null);
+  // Entradas vacías o no string no generan ruido.
+  assert.equal(normalizeOcrFilePath(''), null);
+  assert.equal(normalizeOcrFilePath(undefined), null);
+  // Válidas no avisan.
+  assert.equal(normalizeOcrFilePath('/files/123/ok.pdf'), '/files/123/ok.pdf');
+
+  const msgs = warn.mock.calls.map((c) => String(c.arguments[0]));
+  assert.equal(msgs.length, 3);
+    assert.match(msgs[0], /descartada \(esquema_o_ruta_relativa_no_permitida\): \.\/files\/x\.pdf/);
+    assert.match(msgs[1], /descartada \(origen_no_permitido\): <host>\/files\/rif\.pdf$/);
+    assert.doesNotMatch(msgs[1], /SECRETO|evil\.example/);
+    assert.match(msgs[2], /descartada \(path_traversal\)/);
+});
+
 test('handleEmit EMB > 200: URL inválida/externa responde 400 MISSING_REQUIRED_DOCS sin llamar HEAD ni emitir', async (t) => {
   t.mock.method(patrimonialClient, 'fetchCurrentBcvUsdRate', async () => 935.4819);
   t.mock.method(patrimonialClient, 'quoteGeneralRisks', async () => ({

@@ -97,10 +97,10 @@ function hasUnsafePathSegments(pathname) {
  * @param {unknown} rawUrl
  * @returns {string | null}
  */
-function normalizeOcrFilePath(rawUrl) {
+function normalizeOcrFilePathInner(rawUrl, reject) {
   if (typeof rawUrl !== 'string') return null;
   const trimmed = rawUrl.trim();
-  if (!trimmed || /[\x00-\x1f\x7f\\]/.test(trimmed)) return null;
+  if (!trimmed || /[\x00-\x1f\x7f\\]/.test(trimmed)) return reject('control_o_backslash');
 
   let parsed;
   let rawPath;
@@ -109,7 +109,7 @@ function normalizeOcrFilePath(rawUrl) {
     try {
       parsed = new URL(trimmed, 'http://local.invalid');
     } catch {
-      return null;
+      return reject('url_no_parseable');
     }
   } else if (/^https?:\/\//i.test(trimmed)) {
     const match = trimmed.match(/^https?:\/\/[^/?#]+(\/[^?#]*)?/i);
@@ -117,28 +117,50 @@ function normalizeOcrFilePath(rawUrl) {
     try {
       parsed = new URL(trimmed);
     } catch {
-      return null;
+      return reject('url_no_parseable');
     }
-    if (parsed.username || parsed.password) return null;
-    if (!getAllowedOcrOrigins().has(parsed.origin)) return null;
+    if (parsed.username || parsed.password) return reject('credenciales_en_url');
+    if (!getAllowedOcrOrigins().has(parsed.origin)) return reject('origen_no_permitido');
   } else {
-    return null;
+    return reject('esquema_o_ruta_relativa_no_permitida');
   }
 
-  if (hasUnsafePathSegments(rawPath)) return null;
+  if (hasUnsafePathSegments(rawPath)) return reject('path_traversal');
 
   let decodedPathname;
   try {
     decodedPathname = decodeURIComponent(parsed.pathname);
   } catch {
-    return null;
+    return reject('path_no_decodificable');
   }
-  if (/[\x00-\x1f\x7f\\]/.test(decodedPathname)) return null;
-  if (hasUnsafePathSegments(decodedPathname)) return null;
-  if (!/^\/(?:ocr\/)?files\/.+/.test(parsed.pathname)) return null;
-  if (!/^\/(?:ocr\/)?files\/.+/.test(decodedPathname)) return null;
+  if (/[\x00-\x1f\x7f\\]/.test(decodedPathname)) return reject('control_o_backslash_decodificado');
+  if (hasUnsafePathSegments(decodedPathname)) return reject('path_traversal_decodificado');
+  if (!/^\/(?:ocr\/)?files\/.+/.test(parsed.pathname)) return reject('fuera_de_files');
+  if (!/^\/(?:ocr\/)?files\/.+/.test(decodedPathname)) return reject('fuera_de_files_decodificado');
 
   return parsed.pathname.replace(/^\/ocr(?=\/files\/)/, '');
+}
+
+/** Fragmento no sensible de la ruta para logs: sin host, query, hash ni caracteres de control. */
+function safePathFragment(rawUrl) {
+  return String(rawUrl)
+    .replace(/^https?:\/\/[^/?#]*/i, '<host>')
+    .split(/[?#]/, 1)[0]
+    .replace(/[\x00-\x1f\x7f]/g, '?')
+    .slice(0, 60);
+}
+
+/** Igual que normalizeOcrFilePathInner, pero registra (sin datos personales) cada URL descartada. */
+function normalizeOcrFilePath(rawUrl) {
+  let motivo = null;
+  const result = normalizeOcrFilePathInner(rawUrl, (m) => {
+    motivo = m;
+    return null;
+  });
+  if (result === null && motivo && typeof rawUrl === 'string' && rawUrl.trim()) {
+    console.warn(`[expediente] URL de archivo OCR descartada (${motivo}): ${safePathFragment(rawUrl)}`);
+  }
+  return result;
 }
 
 /**
