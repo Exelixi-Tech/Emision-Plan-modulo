@@ -15,7 +15,7 @@ const exelixiRoutes = require('./exelixiEmission');
 const { fetchCanalVisibility, resolveEntityContext } = require('../services/canalClient');
 const coreLinkClient = require('../services/coreLinkClient');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
-const { resolvePrimaCuotaInicial } = require('../services/rcvFraccionadoService');
+const { resolvePrimaCuotaInicial, resolveProductorSesion } = require('../services/rcvFraccionadoService');
 const {
   getNexusApiKey,
   allowsEmitPendingServer,
@@ -249,7 +249,7 @@ async function resolveRcvCuotaInicial(valor, flow, state) {
   if (String(flow || 'rcv').trim().toLowerCase() !== 'rcv') return valor;
   return resolvePrimaCuotaInicial(valor, {
     cplan: state?.selectedPlan?.cplan,
-    cproductor: state?.metadataCanal?.cproductor,
+    cproductor: resolveProductorSesion(state),
   });
 }
 

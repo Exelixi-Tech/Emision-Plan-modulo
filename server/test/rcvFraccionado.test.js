@@ -75,3 +75,37 @@ test('resolvePrimaCuotaInicial: con parámetro => 0; sin parámetro => sin cambi
   assert.equal(await svc.resolvePrimaCuotaInicial(36.98, { cplan: 'BUSES', cproductor: '1' }), 36.98);
   assert.equal(await svc.resolvePrimaCuotaInicial(0, { cplan: 'BUSES', cproductor: '628' }), 0);
 });
+
+const SESION_RCV_628 = Object.freeze({ rcv: { cproductor: '628' }, selectedPlan: { cplan: 'BOLIP3' } });
+
+test('resolveProductorSesion: el productor elegido en el selector (state.rcv) manda sobre el del canal y el del cuerpo', () => {
+  assert.equal(svc.resolveProductorSesion({ rcv: { cproductor: '628' }, metadataCanal: { cproductor: '80080' } }, { cproductor: 215 }), '628');
+  assert.equal(svc.resolveProductorSesion({ metadataCanal: { cproductor: '80080' } }, { cproductor: 215 }), '80080');
+  assert.equal(svc.resolveProductorSesion({}, { cproductor: 215 }), 215);
+  assert.equal(svc.resolveProductorSesion({ rcv: { cproductor: '  ' } }, undefined), undefined);
+});
+
+test('cuerpo real de /policies/quote (productor 628 solo en state.rcv): el plan del parámetro se reparte', async () => {
+  withParam(JSON.stringify({ planes: [{ cramo: 18, cplan: 'BOLIP3', productores: [628] }] }));
+  const cproductor = svc.resolveProductorSesion(SESION_RCV_628);
+  assert.equal(await svc.resolvePrimaCuotaInicial(35.21, { cplan: SESION_RCV_628.selectedPlan.cplan, cproductor }), 0);
+  assert.equal(await svc.resolvePrimaCuotaInicial(35.21, { cplan: 'AutoIV', cproductor }), 35.21);
+});
+
+test('origen HTTP (RCV_FRACCIONADO_RULES_URL): acepta {planes} y {data:{planes}}', async () => {
+  svc.__setLoaderForTests(null);
+  const http = require('node:http');
+  const cuerpos = [{ planes: [{ cramo: 18, cplan: 'COMCAS', productores: [628] }] }, { data: { planes: [{ cramo: 18, cplan: 'COMCAS', productores: [628] }] } }];
+  for (const cuerpo of cuerpos) {
+    const server = http.createServer((_req, res) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(cuerpo)); });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    process.env.RCV_FRACCIONADO_RULES_URL = `http://127.0.0.1:${server.address().port}/rules`;
+    svc.__setLoaderForTests(null);
+    try {
+      assert.equal(await svc.isRcvFraccionado({ cplan: 'COMCAS', cproductor: 628 }), true);
+    } finally {
+      delete process.env.RCV_FRACCIONADO_RULES_URL;
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+});
