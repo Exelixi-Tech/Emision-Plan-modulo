@@ -1,3 +1,4 @@
+import { useEmpresa } from '../empresa/EmpresaProvider';
 import { useEffect, useRef, useState } from 'react';
 import { FuneralPlansStep, resolvePersonasProductLabel } from '../features/plans/FuneralPlansStep';
 import { FuneralHealthModal } from '../features/plans/FuneralHealthModal';
@@ -52,6 +53,7 @@ function questionnaireForPlan(
  * sesión. Mesa técnica: confirmación al cliente (correo con link de pago tras aprobar).
  */
 export default function FuneralPlansApp() {
+  const empresa = useEmpresa();
   const {
     category, selectedPlan, quoteState, quote, funeral,
     tomador, asegurado, sameInsured, hasBeneficiary, beneficiario,
@@ -290,7 +292,7 @@ export default function FuneralPlansApp() {
         setHealthModalOpen(false);
         toast.warning(
           'Cuestionario de salud',
-          'Con una enfermedad declarada la póliza no se puede emitir en línea con la tarjeta. Comunícate con La Mundial.',
+          'Con una enfermedad declarada la póliza no se puede emitir en línea con la tarjeta. Comunícate con ' + empresa.nombre + '.',
           9000,
         );
         return;

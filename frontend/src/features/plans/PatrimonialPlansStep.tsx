@@ -1,3 +1,4 @@
+import { useEmpresa } from '../../empresa/EmpresaProvider';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useWizardStore } from '../../store/wizardStore';
 import {
@@ -34,7 +35,7 @@ import { uploadEmbarcacionRecaudo } from '../../lib/embarcaciones-recaudos-api';
 import { resolveFrecuenciaAmounts } from '../../lib/frecuencia';
 
 /** Convierte un PlanRcv de la API al tipo Plan del wizard. */
-function apiPlanToWizardPlan(p: PlanRcv): Plan {
+function apiPlanToWizardPlan(p: PlanRcv, aseguradora = 'La Mundial de Seguros'): Plan {
   const label = ((p.xplan ?? '').trim() || (p.xplan_c ?? '').trim() || p.cplan);
   const cramoPlan = p.cramo != null && !Number.isNaN(Number(p.cramo)) ? Number(p.cramo) : undefined;
   return {
@@ -44,11 +45,11 @@ function apiPlanToWizardPlan(p: PlanRcv): Plan {
     price: 'Tarifa La Mundial',
     priceNum: 0,
     tag: 'Patrimonial',
-    desc: (p.xplan ?? '').trim() || 'Cobertura patrimonial La Mundial de Seguros.',
+    desc: (p.xplan ?? '').trim() || `Cobertura patrimonial ${aseguradora}.`,
     benefits: [
       'Protección integral contra riesgos generales',
       'Cobertura patrimonial y de responsabilidad civil',
-      'Asistencia y respaldo La Mundial de Seguros',
+      `Asistencia y respaldo ${aseguradora}`,
     ],
     sumaAsegurada: 0,
     cproducto: p.cproducto,
@@ -57,6 +58,7 @@ function apiPlanToWizardPlan(p: PlanRcv): Plan {
 }
 
 export function PatrimonialPlansStep() {
+  const empresa = useEmpresa();
   const {
     patrimoniales, selectedPlan, setSelectedPlan, setCategory,
     quote, quoteState, quoteError, rcv, setRcv, metadataCanal,
@@ -204,7 +206,7 @@ export function PatrimonialPlansStep() {
     patrimonialApi.planes(ssoCramo)
       .then((res) => {
         if (cancelled) return;
-        const mapped = (res.data.planes ?? []).map(apiPlanToWizardPlan);
+        const mapped = (res.data.planes ?? []).map((p) => apiPlanToWizardPlan(p, empresa.nombreLargo));
         setApiPlans(mapped);
         setSelectedPlan(null);
       })

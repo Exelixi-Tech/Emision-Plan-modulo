@@ -1,3 +1,4 @@
+import { NombreEmpresa, useEmpresa } from '../../empresa/EmpresaProvider';
 import { useEffect, useRef, useState } from 'react';
 import { useWizardStore } from '../../store/wizardStore';
 import { Field, Input } from '../../components/ui/FormField';
@@ -72,6 +73,7 @@ type OtpStep = 'form' | 'requesting' | 'awaiting_otp' | 'confirming' | 'done' | 
 const TODAY_ISO = new Date().toISOString().split('T')[0];
 
 export function PaymentStep() {
+  const empresa = useEmpresa();
   const { paymentMethod, setPaymentMethod, selectedPlan, quote, quoteState, rcv, funeral, vehicle } = useWizardStore();
   const product = getProductConfig();
   const frecuenciaCode = resolveWizardFrecuenciaCode(product.hasVehicle, rcv.frecuencia, funeral.frecuencia);
@@ -361,7 +363,7 @@ export function PaymentStep() {
         debtorName: otpName,
         amount: parseFloat(otpAmount),
         otp: otpCode.trim(),
-        concept: 'Prima de seguro Combinado Familiar - La Mundial',
+        concept: `Prima de seguro Combinado Familiar - ${empresa.nombre}`,
       });
       setOtpResult(result);
       setOtpStep('done');
@@ -401,7 +403,7 @@ export function PaymentStep() {
             <div className="mt-1 flex flex-wrap items-center gap-1.5">
               {hasRealQuote && !quote?.vehicleFallback && (
                 <span className="inline-flex items-center gap-1 text-[0.55rem] font-black text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded-md border border-emerald-100 uppercase tracking-wider">
-                  <BadgeCheck size={9} strokeWidth={2.4} /> Tarifa La Mundial
+                  <BadgeCheck size={9} strokeWidth={2.4} /> Tarifa <NombreEmpresa />
                 </span>
               )}
               {hasRealQuote && quote?.vehicleFallback && (

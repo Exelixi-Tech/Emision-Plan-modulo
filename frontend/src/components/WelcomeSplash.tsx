@@ -1,5 +1,6 @@
 ﻿import { useEffect, useState } from 'react';
 import { publicAsset } from '../lib/app-base';
+import { useEmpresa } from '../empresa/EmpresaProvider';
 import { isExelixiCatalogFlow } from '../lib/exelixi-catalog';
 import { isCotizadorFlow } from '../lib/cotizador-flow';
 import { isTarjetaRcvFlow } from '../lib/rcv-tarjeta-flow';
@@ -32,6 +33,7 @@ function shouldSkipSplash(): boolean {
 }
 
 export function WelcomeSplash() {
+  const empresa = useEmpresa();
   const [show, setShow] = useState(() => !shouldSkipSplash());
   const [leaving, setLeaving] = useState(false);
 
@@ -70,7 +72,7 @@ export function WelcomeSplash() {
   return (
     <div
       role="dialog"
-      aria-label="Bienvenida La Mundial de Seguros"
+      aria-label={`Bienvenida ${empresa.nombreLargo}`}
       className="fixed inset-0 z-[200] grid place-items-center overflow-hidden"
       style={{
         animation: leaving ? `splashFadeOut ${FADE_MS}ms ease-out forwards` : undefined,
@@ -124,16 +126,16 @@ export function WelcomeSplash() {
           />
 
           {/* Isotipo (M-symbol) */}
-          <img
-            src={publicAsset('logo-isotipo-transparente.png')}
-            alt="La Mundial de Seguros"
+          {(empresa.esPrincipal || empresa.logo) && <img
+            src={empresa.esPrincipal ? publicAsset('logo-isotipo-transparente.png') : (empresa.logo as string)}
+            alt={empresa.nombreLargo}
             draggable={false}
             className="relative w-[110px] sm:w-[140px] h-auto select-none"
             style={{
               animation: 'splashLogoIn 1s cubic-bezier(0.34, 1.56, 0.64, 1) 0.05s both',
               filter: `drop-shadow(0 12px 30px ${BRAND.navyDeep}55)`,
             }}
-          />
+          />}
 
           {/* Shine sweep */}
           <span
@@ -166,10 +168,14 @@ export function WelcomeSplash() {
               color: BRAND.navyDeep,
             }}
           >
-            La Mundial{' '}
-            <span style={{ color: BRAND.red, fontStyle: 'italic' }}>
-              de Seguros
-            </span>
+            {empresa.esPrincipal ? (
+              <>
+                La Mundial{' '}
+                <span style={{ color: BRAND.red, fontStyle: 'italic' }}>
+                  de Seguros
+                </span>
+              </>
+            ) : empresa.nombre}
           </h1>
 
           <p
