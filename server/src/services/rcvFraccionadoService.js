@@ -20,7 +20,23 @@ let cache = null; // { planes: [...], expiresAt }
 let inflight = null;
 let loader = defaultLoader;
 
+/**
+ * Origen alterno del parámetro: endpoint de reglas de Auto Casco (`GET .../settings/rcv-fraccionado-rules`, público),
+ * que lee la misma fila de macatvalores por SysIP. Se usa si existe RCV_FRACCIONADO_RULES_URL; si no, la BD de Sis2000.
+ */
+async function httpLoader(url) {
+  const axios = require('axios');
+  const res = await axios.get(url, { timeout: QUERY_TIMEOUT_MS, validateStatus: () => true });
+  if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
+  const body = res.data;
+  const rules = Array.isArray(body?.planes) ? body : body?.data;
+  if (!Array.isArray(rules?.planes)) throw new Error('respuesta sin planes');
+  return JSON.stringify({ planes: rules.planes });
+}
+
 async function defaultLoader() {
+  const url = String(process.env.RCV_FRACCIONADO_RULES_URL || '').trim();
+  if (url) return httpLoader(url);
   const pool = await getSis2000Pool();
   const req = pool.request();
   req.input('cdominio', sql.VarChar(30), 'COTIZAUTO_PARAM');
@@ -90,6 +106,15 @@ async function loadPlanes() {
 }
 
 /**
+ * Productor de la sesión que emite: el elegido en el selector (`state.rcv.cproductor`, es lo que viaja en el
+ * cuerpo de /policies/quote), el del canal (`state.metadataCanal.cproductor`) o el del cuerpo de la petición.
+ */
+function resolveProductorSesion(state, payload) {
+  const candidatos = [state?.rcv?.cproductor, state?.metadataCanal?.cproductor, payload?.cproductor];
+  return candidatos.find((v) => v != null && String(v).trim() !== '');
+}
+
+/**
  * ¿El RCV de este plan (y productor) se reparte parejo entre las cuotas?
  * @param {{ cramo?: number|string, cplan?: string, cproductor?: string|number }} args
  */
@@ -100,9 +125,12 @@ async function isRcvFraccionado({ cramo = 18, cplan, cproductor } = {}) {
     const ramo = parseInt(String(cramo ?? 18), 10);
     const planes = await loadPlanes();
     const prod = normProductor(cproductor);
-    return planes.some(
+    const aplica = planes.some(
       (p) => p.cramo === ramo && p.cplan === plan && (!p.productores || (prod !== '' && p.productores.has(prod))),
     );
+    // Diagnóstico R-100229: qué plan y productor llegaron y qué se decidió (sin datos personales).
+    console.log(`[rcvFraccionado] ramo=${ramo} plan=${plan} productor=${prod || '(sin productor)'} entradas=${planes.length} => ${aplica ? 'RCV repartido' : 'regla estándar'}`);
+    return aplica;
   } catch {
     return false;
   }
@@ -124,4 +152,5 @@ function __setLoaderForTests(fn) {
   inflight = null;
 }
 
-module.exports = { isRcvFraccionado, resolvePrimaCuotaInicial, parseParametro, __setLoaderForTests };
+module.exports = {
+  resolveProductorSesion, isRcvFraccionado, resolvePrimaCuotaInicial, parseParametro, __setLoaderForTests };
