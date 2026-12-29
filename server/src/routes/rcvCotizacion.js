@@ -53,7 +53,7 @@ router.get('/actual', async (req, res) => {
   const cproces = requireCotizacionId(req, res);
   if (!cproces) return undefined;
   try {
-    const vista = await service.getVista(cproces);
+    const vista = await service.getVista(cproces, req.nexusMetadata);
     return res.json({ success: true, ...vista });
   } catch (err) {
     return send(res, err, 'actual');
@@ -65,7 +65,7 @@ router.post('/checkout', async (req, res) => {
   if (!cproces) return undefined;
   try {
     const { opcion, frecuencia, vehicle, tomador } = req.body || {};
-    const out = await service.prepararPago(cproces, { opcion, frecuencia, vehicle, tomador });
+    const out = await service.prepararPago(cproces, { opcion, frecuencia, vehicle, tomador, nexusMetadata: req.nexusMetadata });
     return res.json({ success: true, ...out });
   } catch (err) {
     return send(res, err, 'checkout');
