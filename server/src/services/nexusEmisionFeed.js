@@ -78,6 +78,7 @@ async function registerIssuedPolicy(opts) {
       producto: opts.producto,
       cnrecibo: opts.emission?.cnrecibo ?? null,
       urlpoliza: opts.emission?.urlpoliza ?? null,
+      ...(opts.emission?.polizaRcv ? { polizaRcv: opts.emission.polizaRcv } : {}),
     },
   };
 

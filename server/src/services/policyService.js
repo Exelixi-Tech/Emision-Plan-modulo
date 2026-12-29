@@ -29,6 +29,7 @@ const {
   getBaseUrl: getNestApiUrl,
 } = require('./nestApiClient');
 const { resolveIngresoCajaAfterPayment } = require('./collectionAfterPayment');
+const { collectPolizaRcvReceipt, polizaRcvMailFields } = require('./polizaRcv');
 const { alignQuoteWithPaymentCapture } = require('./paymentQuoteAlign');
 const { activateTarjetaAfterEmit } = require('./tarjetaActivateAfterEmit');
 const { registrarPendiente } = require('./postEmisionPendiente');
@@ -131,6 +132,7 @@ async function createEmissionAutoViaNestApi(payload, cotizacion) {
     message: emission.message,
     fanopol: emission.fanopol,
     fmespol: emission.fmespol,
+    polizaRcv: emission.polizaRcv,
     _raw: emission._raw,
   };
 }
@@ -606,6 +608,28 @@ async function quoteAndEmitInner(state, overrides = {}, guard = {}) {
     }
   }
 
+  // 5.15) La póliza RCV emitida aparte tiene su propio recibo: se cobra después del principal y un fallo no frena nada.
+  let polizaRcv = emission.polizaRcv || undefined;
+  if (polizaRcv) {
+    polizaRcv = await collectPolizaRcvReceipt(state, polizaRcv, {
+      mpagoFallback: quoteResult.mprima,
+      collect: resolveIngresoCajaAfterPayment,
+    });
+    const { estado, motivo } = polizaRcv.cobro;
+    if (estado === 'pendiente') {
+      console.warn(`[Policy] Cobro pendiente póliza RCV ${polizaRcv.cnpoliza} cnrecibo=${polizaRcv.cnrecibo}: ${motivo}`);
+      if (motivo !== 'pago_no_verificado') {
+        registrarPostEmisionSiPagado(state, {
+          step: motivo === 'sin_referencia_bancaria' ? 'cobro_omitido_sin_referencia' : 'cobro_error',
+          error: motivo,
+          internalPolicyId: metadata.internalPolicyId,
+          cnpoliza: polizaRcv.cnpoliza,
+          cnrecibo: polizaRcv.cnrecibo,
+        });
+      }
+    }
+  }
+
   // 5.2) Activar tarjeta RCV en La Mundial (solo flujo tarjeta, post-emisión)
   await activateTarjetaAfterEmit(state, emission, metadata);
   if (metadata.tarjetaActivateError) {
@@ -698,6 +722,7 @@ async function quoteAndEmitInner(state, overrides = {}, guard = {}) {
       url_conductor_habitual,
       url_club_arys,
       url_ingreso_caja,
+      ...polizaRcvMailFields(polizaRcv),
     }).then((rawMailRes) => {
       const mailRes = unwrapMailResponse(rawMailRes);
       if (mailRes?.sent) {
@@ -725,6 +750,7 @@ async function quoteAndEmitInner(state, overrides = {}, guard = {}) {
     url_club_arys,
     url_ingreso_caja,
     ncuota: emission.ncuota,
+    ...(polizaRcv ? { polizaRcv } : {}),
     quote: {
       mprima: quoteResult.mprima,
       mprimaext: quoteResult.mprimaext,

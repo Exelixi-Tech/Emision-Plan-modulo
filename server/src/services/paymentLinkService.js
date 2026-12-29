@@ -350,6 +350,13 @@ function buildCheckoutPayload({
       urlpoliza: policy?.urlpoliza || '',
       url_conductor_habitual: policy?.url_conductor_habitual || '',
       url_club_arys: policy?.url_club_arys || '',
+      ...(policy?.polizaRcv?.cnrecibo
+        ? {
+            cnpolizaRcv: policy.polizaRcv.cnpoliza,
+            cnreciboRcv: policy.polizaRcv.cnrecibo,
+            urlpolizaRcv: policy.polizaRcv.urlpoliza || '',
+          }
+        : {}),
       frecuencia: checkoutInfo.ifrecuencia,
       ifrecuencia: checkoutInfo.ifrecuencia,
       fraccionado: checkoutInfo.fraccionado,

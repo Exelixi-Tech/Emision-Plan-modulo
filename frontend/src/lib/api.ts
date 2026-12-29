@@ -367,6 +367,7 @@ export interface EmittedPolicy {
   /** URL al PDF del Anexo Conductor Habitual (opcional) */
   url_conductor_habitual?: string;
   /** URL PDF Club Arys (cobertura ccober=15). */
+  polizaRcv?: import('../types').PolizaRcv;
   url_club_arys?: string;
   /** URL comprobante ingreso de caja Sis2000. */
   url_ingreso_caja?: string;
