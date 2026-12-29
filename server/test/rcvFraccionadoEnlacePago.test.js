@@ -51,8 +51,8 @@ async function emitir({ cplan, cproductor, frecuencia }) {
   }
 }
 
-test('enlace de pago: plan/productor en RCV_FRACCIONADO => 1ª cuota pareja; sin parámetro, RCV completo; anual igual', async () => {
-  fracc.__setLoaderForTests(async () => JSON.stringify({ planes: [{ cramo: 18, cplan: 'BUSES', productores: [628] }] }));
+test('enlace de pago: plan marcado para el productor => 1ª cuota pareja; sin marca, RCV completo; anual igual', async () => {
+  fracc.__setLoaderForTests(async ({ meta }) => [{ cplan: 'BUSES', brcvFraccionado: meta.cproductor === '628' }]);
   try {
     // M = 12 cuotas: 120/12 = 10 (parejo) vs 36 + (120-36)/12 = 43 (estándar)
     assert.equal(await emitir({ cplan: 'BUSES', cproductor: '628', frecuencia: 'M' }), 10);
@@ -60,6 +60,6 @@ test('enlace de pago: plan/productor en RCV_FRACCIONADO => 1ª cuota pareja; sin
     assert.equal(await emitir({ cplan: 'RCVBAS', cproductor: '628', frecuencia: 'M' }), 43);
     assert.equal(await emitir({ cplan: 'BUSES', cproductor: '628', frecuencia: 'A' }), 120);
   } finally {
-    fracc.__setLoaderForTests(async () => null);
+    fracc.__setLoaderForTests(async () => []);
   }
 });

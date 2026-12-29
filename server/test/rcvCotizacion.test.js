@@ -13,7 +13,7 @@ delete process.env.LAMUNDIAL_RAMO;
 const http = require('http');
 const test = require('node:test');
 const assert = require('node:assert/strict');
-require('../src/services/rcvFraccionadoService').__setLoaderForTests(async () => null); // sin BD en tests
+require('../src/services/rcvFraccionadoService').__setLoaderForTests(async () => []); // sin red en tests
 const express = require('express');
 const jwt = require('jsonwebtoken');
 
@@ -568,12 +568,11 @@ test('token con cotizacionID pero state sin comprobante: no cae a la emisión de
   }
 });
 
-test('R-100229: plan/productor en RCV_FRACCIONADO => rcvBasicoUsd 0 y cuotas parejas; sin coincidencia => sin cambio', async () => {
+test('R-100229: plan marcado para el productor => rcvBasicoUsd 0 y cuotas parejas; sin marca => sin cambio', async () => {
   const fracc = require('../src/services/rcvFraccionadoService');
-  const param = (productores) => JSON.stringify({ planes: [{ cramo: 18, cplan: 'RCVBAS', productores }] });
   try {
-    for (const [productores, esperado] of [[[1234], true], [[], true], [[999], false]]) {
-      fracc.__setLoaderForTests(async () => param(productores));
+    for (const [marcado, esperado] of [['1234', true], ['999', false]]) {
+      fracc.__setLoaderForTests(async ({ meta }) => [{ cplan: 'RCVBAS', brcvFraccionado: meta.cproductor === marcado }]);
       const calls = newCalls();
       const { call, close } = setupApp({ metadata: { cusuario: USUARIO_INTERNO, cotizacionID: '4512345', centidad: 'P', citem: '80080' }, cotizacion: cotizacionMock(), calls });
       try {
@@ -597,6 +596,6 @@ test('R-100229: plan/productor en RCV_FRACCIONADO => rcvBasicoUsd 0 y cuotas par
       }
     }
   } finally {
-    fracc.__setLoaderForTests(async () => null);
+    fracc.__setLoaderForTests(async () => []);
   }
 });

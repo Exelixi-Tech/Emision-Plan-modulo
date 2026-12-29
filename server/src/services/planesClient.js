@@ -411,6 +411,8 @@ function normalizePlanRow(p, defaultRamo) {
     cproducto: String(p.cproducto ?? p.CPRODUCTO ?? '').trim() || undefined,
     xproducto: String(p.xproducto ?? p.XPRODUCTO ?? '').trim() || undefined,
     coberturasAdicionales: parsePlanCoberturasAdicionales(p),
+    // R-100229: el RCV del plan se reparte entre todas las cuotas para el productor consultado.
+    brcvFraccionado: p.brcv_fraccionado === true || Number(p.brcv_fraccionado) === 1,
   };
 }
 
