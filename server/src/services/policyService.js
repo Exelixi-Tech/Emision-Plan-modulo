@@ -46,7 +46,7 @@ const { resolveCategoriaUsoFromVinma, resolveUsageCategory } = require('./catalo
 const { validateEmissionPayload } = require('./policyValidator');
 const { resolveCusuarioCoberturas } = require('./planesClient');
 const recovery = require('./emissionRecovery');
-const { resolvePrimaCuotaInicial } = require('./rcvFraccionadoService');
+const { resolvePrimaCuotaInicial, resolveProductorSesion } = require('./rcvFraccionadoService');
 
 /** URL del PDF conductor accesible desde el navegador del cliente (HTTPS público). */
 function isLocalNestDocumentUrl(url) {
@@ -381,7 +381,7 @@ async function quote(state, overrides = {}) {
     const primaCuotaInicial = Number(await resolvePrimaCuotaInicial(Number(breakdown?.primaCuotaInicial ?? 0), {
       cramo: payload.cramo || parseInt(process.env.LAMUNDIAL_RAMO || '18', 10),
       cplan: payload.cplan,
-      cproductor: payload.cproductor ?? enrichedState.metadataCanal?.cproductor,
+      cproductor: resolveProductorSesion(enrichedState, payload),
     }));
 
     return {
