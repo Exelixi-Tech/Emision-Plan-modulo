@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-require('../src/services/rcvFraccionadoService').__setLoaderForTests(async () => null); // sin BD en tests
+require('../src/services/rcvFraccionadoService').__setLoaderForTests(async () => []); // sin red en tests
 const http = require('node:http');
 const express = require('express');
 

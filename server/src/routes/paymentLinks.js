@@ -171,14 +171,16 @@ function normalizeFlow(rawFlow, state) {
 }
 
 /**
- * R-100229: primaCuotaInicial del estado guardado, en 0 si el plan/productor está en el parámetro
- * RCV_FRACCIONADO (así el enlace de pago cobra la misma 1ª cuota que muestra la pantalla y el recibo).
+ * R-100229: primaCuotaInicial del estado guardado, en 0 si Sis2000 marca el plan con RCV
+ * fraccionado para el productor (así el enlace de pago cobra la misma 1ª cuota que muestra la pantalla y el recibo).
  */
 async function resolveRcvCuotaInicial(valor, flow, state) {
   if (String(flow || 'rcv').trim().toLowerCase() !== 'rcv') return valor;
   return resolvePrimaCuotaInicial(valor, {
     cplan: state?.selectedPlan?.cplan,
     cproductor: resolveProductorSesion(state),
+    ctipo: state?.vehicle?.ctipo,
+    meta: state?.metadataCanal,
   });
 }
 

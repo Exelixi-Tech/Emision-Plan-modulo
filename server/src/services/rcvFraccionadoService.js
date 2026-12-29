@@ -1,108 +1,80 @@
 /**
- * Parámetro "RCV fraccionado" (R-100229).
+ * RCV fraccionado (R-100229).
  *
- * Regla estándar: el RCV básico (Daños a personas y a cosas, ramo 18) se cobra completo en la cuota inicial
- * y el resto se divide entre las cuotas. Si el plan (y productor) está en la fila de Sis2000
- *   macatvalores: cdominio='COTIZAUTO_PARAM', cvalor='RCV_FRACCIONADO', bactivo=1
- * con xdescripcion = {"planes":[{"cramo":18,"cplan":"BUSES","productores":[628]}]},
- * el RCV se reparte parejo entre todas las cuotas. `productores` ausente o vacío = cualquier productor.
+ * Regla estándar: el RCV básico (Daños a personas y a cosas, ramo 18) se cobra completo en la cuota inicial y el
+ * resto se divide entre las cuotas. Si Sis2000 marca el plan para el productor que emite, el RCV se reparte parejo.
  *
- * Misma semántica que dbo.fn_rcv_fraccionado. Solo lectura. Fallo seguro: ante cualquier error devuelve
- * false (comportamiento estándar).
+ * La marca llega por plan en `valrep/planes/v2` (`brcv_fraccionado`, de dbo.fn_rcv_fraccionado en sp_busca_plan_nexus):
+ * la misma función que usa el SP de emisión, así pantalla, enlace de pago y recibo coinciden. Se consulta desde el
+ * servidor porque de ella sale el monto que se cobra. Fallo seguro: ante cualquier error, regla estándar.
  */
-const { getSis2000Pool, sql } = require('./sis2000Pool');
+const { fetchPlanesV2 } = require('./planesClient');
 
 const CACHE_TTL_MS = 60_000;
 const ERROR_TTL_MS = 15_000;
-const QUERY_TIMEOUT_MS = 3_000;
+const QUERY_TIMEOUT_MS = 10_000;
+const CACHE_MAX_ENTRIES = 500;
+const RAMO_AUTO = 18;
+/** Particular. planes/v2 exige tipo de vehículo en el ramo 18. */
+const CTIPO_DEFAULT = 1;
+const ENTIDAD_PRODUCTOR = 'P';
 
-let cache = null; // { planes: [...], expiresAt }
-let inflight = null;
+/** clave de la consulta -> { planes: Promise<Array<{ cplan, brcvFraccionado }>>, expiresAt } */
+const cache = new Map();
 let loader = defaultLoader;
 
+async function defaultLoader({ meta, ctipo, iplaca }) {
+  const { planes } = await fetchPlanesV2(meta, ctipo, iplaca);
+  return planes;
+}
+
+function texto(v) {
+  return String(v ?? '').trim();
+}
+
 /**
- * Origen alterno del parámetro: endpoint de reglas de Auto Casco (`GET .../settings/rcv-fraccionado-rules`, público),
- * que lee la misma fila de macatvalores por SysIP. Se usa si existe RCV_FRACCIONADO_RULES_URL; si no, la BD de Sis2000.
+ * Consulta de planes del productor que emite. Si el canal de la sesión es de otro productor (p. ej. personal interno
+ * que eligió uno en el selector), se consulta como ese productor.
  */
-async function httpLoader(url) {
-  const axios = require('axios');
-  const res = await axios.get(url, { timeout: QUERY_TIMEOUT_MS, validateStatus: () => true });
-  if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
-  const body = res.data;
-  const rules = Array.isArray(body?.planes) ? body : body?.data;
-  if (!Array.isArray(rules?.planes)) throw new Error('respuesta sin planes');
-  return JSON.stringify({ planes: rules.planes });
+function buildConsulta({ cramo, cproductor, ctipo, iplaca, meta }) {
+  const productor = texto(cproductor) || texto(meta?.cproductor);
+  const mismoProductor = texto(meta?.cproductor) === productor;
+  const entidad = mismoProductor && texto(meta?.centidad) && texto(meta?.citem)
+    ? { centidad: texto(meta.centidad), citem: texto(meta.citem) }
+    : { centidad: ENTIDAD_PRODUCTOR, citem: productor };
+  const tipo = parseInt(texto(ctipo), 10);
+  return {
+    // cproducto filtraría la lista: aquí se buscan todos los planes del productor.
+    meta: { ...(meta || {}), cproducto: undefined, cramo, cproductor: productor, ...entidad },
+    ctipo: Number.isInteger(tipo) && tipo > 0 ? tipo : CTIPO_DEFAULT,
+    iplaca: texto(iplaca).toUpperCase() || 'N',
+  };
 }
 
-async function defaultLoader() {
-  const url = String(process.env.RCV_FRACCIONADO_RULES_URL || '').trim();
-  if (url) return httpLoader(url);
-  const pool = await getSis2000Pool();
-  const req = pool.request();
-  req.input('cdominio', sql.VarChar(30), 'COTIZAUTO_PARAM');
-  req.input('cvalor', sql.VarChar(30), 'RCV_FRACCIONADO');
-  const result = await req.query(
-    'SELECT xdescripcion FROM macatvalores WHERE cdominio = @cdominio AND cvalor = @cvalor AND bactivo = 1',
-  );
-  return result?.recordset?.[0]?.xdescripcion ?? null;
-}
+function loadPlanes(consulta) {
+  const { meta, ctipo, iplaca } = consulta;
+  const key = [meta.cramo, meta.cproductor, meta.centidad, meta.citem, meta.cusuario ?? '', ctipo, iplaca].join('|');
+  const hit = cache.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.planes;
 
-function normPlan(v) {
-  return String(v ?? '').replace(/\s+/g, '').toUpperCase();
-}
-
-function normProductor(v) {
-  const s = String(v ?? '').trim();
-  if (s === '') return '';
-  const n = Number(s);
-  return Number.isFinite(n) ? String(n) : s.toUpperCase();
-}
-
-/** Parseo defensivo: devuelve [{ cramo, cplan, productores:Set|null }] o lanza si el JSON es inválido. */
-function parseParametro(raw) {
-  if (raw == null || String(raw).trim() === '') return [];
-  const json = JSON.parse(String(raw));
-  const planes = Array.isArray(json?.planes) ? json.planes : [];
-  const out = [];
-  for (const p of planes) {
-    if (!p || typeof p !== 'object') continue;
-    const cramo = parseInt(String(p.cramo ?? ''), 10);
-    const cplan = normPlan(p.cplan);
-    if (!Number.isFinite(cramo) || !cplan) continue;
-    const prods = Array.isArray(p.productores)
-      ? p.productores.map(normProductor).filter((x) => x !== '')
-      : [];
-    out.push({ cramo, cplan, productores: prods.length > 0 ? new Set(prods) : null });
-  }
-  return out;
-}
-
-async function loadPlanes() {
-  const now = Date.now();
-  if (cache && cache.expiresAt > now) return cache.planes;
-  if (inflight) return inflight;
-  inflight = (async () => {
-    let timer;
-    try {
-      const raw = await Promise.race([
-        loader(),
-        new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error('timeout')), QUERY_TIMEOUT_MS);
-        }),
-      ]);
-      const planes = parseParametro(raw);
-      cache = { planes, expiresAt: Date.now() + CACHE_TTL_MS };
-      return planes;
-    } catch (err) {
-      console.warn(`[rcvFraccionado] parámetro no disponible, se usa la regla estándar: ${err?.message || 'error'}`);
-      cache = { planes: [], expiresAt: Date.now() + ERROR_TTL_MS };
+  const entry = { expiresAt: Date.now() + CACHE_TTL_MS };
+  let timer;
+  entry.planes = Promise.race([
+    loader(consulta),
+    new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('timeout')), QUERY_TIMEOUT_MS);
+    }),
+  ])
+    .then((planes) => (Array.isArray(planes) ? planes : []))
+    .catch((err) => {
+      console.warn(`[rcvFraccionado] planes/v2 no disponible, se usa la regla estándar: ${err?.message || 'error'}`);
+      entry.expiresAt = Date.now() + ERROR_TTL_MS;
       return [];
-    } finally {
-      clearTimeout(timer);
-      inflight = null;
-    }
-  })();
-  return inflight;
+    })
+    .finally(() => clearTimeout(timer));
+  if (cache.size >= CACHE_MAX_ENTRIES) cache.clear();
+  cache.set(key, entry);
+  return entry.planes;
 }
 
 /**
@@ -116,41 +88,43 @@ function resolveProductorSesion(state, payload) {
 
 /**
  * ¿El RCV de este plan (y productor) se reparte parejo entre las cuotas?
- * @param {{ cramo?: number|string, cplan?: string, cproductor?: string|number }} args
+ * @param {{ cramo?: number|string, cplan?: string, cproductor?: string|number, ctipo?: number|string,
+ *   iplaca?: string, meta?: Record<string, unknown> }} args `ctipo`: tipo de vehículo; `meta`: canal de la sesión
  */
-async function isRcvFraccionado({ cramo = 18, cplan, cproductor } = {}) {
+async function isRcvFraccionado({ cramo = RAMO_AUTO, cplan, cproductor, ctipo, iplaca, meta } = {}) {
   try {
-    const plan = normPlan(cplan);
-    if (!plan) return false;
-    const ramo = parseInt(String(cramo ?? 18), 10);
-    const planes = await loadPlanes();
-    const prod = normProductor(cproductor);
-    const aplica = planes.some(
-      (p) => p.cramo === ramo && p.cplan === plan && (!p.productores || (prod !== '' && p.productores.has(prod))),
+    const plan = texto(cplan).toUpperCase();
+    const ramo = parseInt(texto(cramo), 10);
+    // El parámetro solo existe para el ramo Auto.
+    if (!plan || ramo !== RAMO_AUTO) return false;
+    const consulta = buildConsulta({ cramo: ramo, cproductor, ctipo, iplaca, meta });
+    if (!consulta.meta.cproductor) return false;
+    const planes = await loadPlanes(consulta);
+    const encontrado = planes.find((p) => texto(p.cplan).toUpperCase() === plan);
+    const aplica = encontrado?.brcvFraccionado === true;
+    console.log(
+      `[rcvFraccionado] plan=${plan} productor=${consulta.meta.cproductor} ctipo=${consulta.ctipo} planes=${planes.length}${encontrado ? '' : ' (plan no encontrado)'} => ${aplica ? 'RCV repartido' : 'regla estándar'}`,
     );
-    // Diagnóstico R-100229: qué plan y productor llegaron y qué se decidió (sin datos personales).
-    console.log(`[rcvFraccionado] ramo=${ramo} plan=${plan} productor=${prod || '(sin productor)'} entradas=${planes.length} => ${aplica ? 'RCV repartido' : 'regla estándar'}`);
     return aplica;
-  } catch {
+  } catch (err) {
+    console.warn(`[rcvFraccionado] error, se usa la regla estándar: ${err?.message || 'error'}`);
     return false;
   }
 }
 
 /**
- * Valor de primaCuotaInicial (o rcvBasicoUsd) a usar: 0 si el plan está en el parámetro; si no, el original.
+ * Valor de primaCuotaInicial (o rcvBasicoUsd) a usar: 0 si el plan reparte el RCV entre las cuotas; si no, el original.
  */
-async function resolvePrimaCuotaInicial(valor, { cramo = 18, cplan, cproductor } = {}) {
+async function resolvePrimaCuotaInicial(valor, args = {}) {
   const n = Number(valor);
   if (!Number.isFinite(n) || n <= 0) return valor ?? 0;
-  return (await isRcvFraccionado({ cramo, cplan, cproductor })) ? 0 : valor;
+  return (await isRcvFraccionado(args)) ? 0 : valor;
 }
 
 /** Solo para tests. */
 function __setLoaderForTests(fn) {
   loader = typeof fn === 'function' ? fn : defaultLoader;
-  cache = null;
-  inflight = null;
+  cache.clear();
 }
 
-module.exports = {
-  resolveProductorSesion, isRcvFraccionado, resolvePrimaCuotaInicial, parseParametro, __setLoaderForTests };
+module.exports = { resolveProductorSesion, isRcvFraccionado, resolvePrimaCuotaInicial, __setLoaderForTests };

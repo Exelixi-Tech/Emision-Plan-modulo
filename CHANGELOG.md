@@ -9,7 +9,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es/1.0.0/) y el p
 ## [Unreleased]
 
 ### Added
-- R-100229: el RCV de planes lee el parámetro `RCV_FRACCIONADO` (`macatvalores`, dominio `COTIZAUTO_PARAM`). Si el plan (y productor) está listado, `primaCuotaInicial` / `rcvBasicoUsd` salen en 0 desde el servidor y el RCV se reparte parejo entre las cuotas (pantalla, enlace de pago y recibo coinciden). Ante cualquier error de BD o JSON se mantiene la regla estándar.
+- R-100229: el RCV de planes respeta el plan con RCV fraccionado. `valrep/planes/v2` lo informa por plan y productor (`brcv_fraccionado`); si viene en `true`, `primaCuotaInicial` / `rcvBasicoUsd` salen en 0 desde el servidor y el RCV se reparte parejo entre las cuotas (pantalla, enlace de pago y recibo coinciden). Ante cualquier error se mantiene la regla estándar.
 
 ---
 
