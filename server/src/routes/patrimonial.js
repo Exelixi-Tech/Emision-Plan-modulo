@@ -97,6 +97,21 @@ function asRecord(value) {
   return value && typeof value === 'object' ? value : {};
 }
 
+function resolveNexusAuthToken(req) {
+  const candidates = [
+    req?.nexusToken,
+    req?.headers?.authorization,
+    req?.headers?.['x-nexus-token'],
+  ];
+  for (const candidate of candidates) {
+    const raw = Array.isArray(candidate) ? candidate[0] : candidate;
+    if (typeof raw !== 'string') continue;
+    const token = raw.replace(/^Bearer\s+/i, '').trim();
+    if (token) return token;
+  }
+  return '';
+}
+
 function resolveSubmissionRefs(state) {
   const payload = asRecord(state?.checkoutPayload);
   const canal = asRecord(state?.metadataCanal);
@@ -702,6 +717,7 @@ async function handleEmit(req, res) {
         const obsResult = await patrimonialClient.savePolicyObservacion({
           cnpoliza: emitted.cnpoliza, fanopol: emitted.fanopol ?? emitted.lapso,
           fmespol: emitted.fmespol ?? emitted.mes, xobserva: obs, cusuario: meta.cusuario,
+          authToken: resolveNexusAuthToken(req),
         });
         if (!obsResult?.saved) {
           warnings.push('No se pudo guardar la observación técnica de la póliza.');

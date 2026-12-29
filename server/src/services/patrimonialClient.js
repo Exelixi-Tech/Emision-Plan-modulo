@@ -666,7 +666,7 @@ async function createEmissionGeneralRisk(payload) {
   throw buildError(response.status, data, '/emit');
 }
 
-async function savePolicyObservacion({ cnpoliza, fanopol, fmespol, xobserva, cusuario }) {
+async function savePolicyObservacion({ cnpoliza, fanopol, fmespol, xobserva, cusuario, authToken }) {
   const text = String(xobserva ?? '').trim().slice(0, 255);
   if (!text) return { saved: false, skipped: true };
   const mesStr = String(fmespol ?? '').trim();
@@ -688,9 +688,17 @@ async function savePolicyObservacion({ cnpoliza, fanopol, fmespol, xobserva, cus
     console.warn('[Patrimonial] No se guarda la observación: falta LAMUNDIAL_CARDS_URL / LAMUNDIAL_EMISSION_URL.');
     return { saved: false, reason: 'MISSING_SYSIP_URL' };
   }
+  const token = typeof authToken === 'string' ? authToken.replace(/^Bearer\s+/i, '').trim() : '';
+  if (!token) {
+    console.warn('[Patrimonial] No se guarda la observación: falta token Nexus de autenticación.');
+    return { saved: false, reason: 'MISSING_AUTH_TOKEN' };
+  }
   try {
-    const response = await axios.post(base + '/api/v1/changes/poliza/observacion',
-      { cnpoliza, fanopol, fmespol, xobserva: text, cusuario }, { timeout: 3000 });
+    const response = await axios.post(
+      base + '/api/v1/changes/poliza/observacion',
+      { cnpoliza, fanopol, fmespol, xobserva: text, cusuario },
+      { timeout: 3000, headers: { Authorization: `Bearer ${token}` } },
+    );
     if (response.data?.status !== true) throw new Error('SysIP rechazó la observación');
     const rawUpdated = response.data?.data?.updated ?? response.data?.updated;
     let count;
