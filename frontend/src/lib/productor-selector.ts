@@ -114,6 +114,12 @@ export function isTecnicoRole(meta: Record<string, unknown>): boolean {
 /** Código de productor de La Mundial: en marketplace es el único caso en que se elige productor. */
 const PRODUCTOR_LA_MUNDIAL = '80080';
 
+/** Detecta el flujo de Embarcaciones (cproducto EMB o xform de embarcación). */
+export function isEmbarcacionesMeta(meta?: Record<string, unknown> | null): boolean {
+  return String(meta?.cproducto ?? '').trim().toUpperCase() === 'EMB'
+    || String(meta?.xform ?? '').toLowerCase().includes('embarcacion');
+}
+
 /**
  * Selector de productor, según el origen de la sesión:
  * - Backoffice de Sis2000: solo si el usuario es interno (crol informado), NO es productor y su

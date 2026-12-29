@@ -47,6 +47,33 @@ function isActorValue(val: unknown): boolean {
   return val != null && String(val).trim() !== '';
 }
 
+/** Conserva la selección explícita del wizard al reaplicar metadata SSO. */
+export function mergeMetadataPreservingSelectedProductor(
+  base?: Record<string, unknown> | null,
+  incoming?: Record<string, unknown> | null,
+): Record<string, unknown> {
+  const merged = { ...base, ...incoming };
+  if (
+    (base?.productorSeleccionado !== true && base?.productorSeleccionado !== 'true')
+    || !isActorValue(base.cproductor)
+  ) return merged;
+
+  const result: Record<string, unknown> = {
+    ...merged,
+    cproductor: base.cproductor,
+    centidad: isActorValue(base.centidad) ? base.centidad : 'P',
+    citem: isActorValue(base.citem) ? base.citem : base.cproductor,
+    productorSeleccionado: true,
+  };
+  // El xproductor del token no debe quedar mezclado con el cproductor elegido.
+  if (isActorValue(base.xproductor)) {
+    result.xproductor = base.xproductor;
+  } else {
+    delete result.xproductor;
+  }
+  return result;
+}
+
 function isLikelyGestorCode(code: string, parent: string): boolean {
   if (!code || code.includes('@')) return false;
   if (code.includes('-')) return true;
@@ -255,8 +282,9 @@ export function mergeMarketplaceActorMetadata(
     }
   }
 
-  snapshotMarketplaceActor(out);
-  return out;
+  const merged = mergeMetadataPreservingSelectedProductor(base, out);
+  snapshotMarketplaceActor(merged);
+  return merged;
 }
 
 export function extractActorMetadataFromBridgeData(

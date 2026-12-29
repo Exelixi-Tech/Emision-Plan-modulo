@@ -670,23 +670,81 @@ const FRECUENCIAS_GENERIC_FALLBACK = [
  * @returns {Promise<Array<{ code: string, label: string, ndias?: number|null }>>}
  */
 /**
- * Productores / Brokers desde Sis2000 (POST /api/v1/valrep/brokers)
+ * Productores / Brokers desde Sis2000 (POST /api/v1/valrep/brokers).
+ * Si se indica `cproducto`, solicita la lista filtrada por producto habilitado.
+ * @param {string} [cproducto]
  * @returns {Promise<Array<{ code: number, label: string }>>}
  */
-async function getValrepBrokers() {
-  // Solo el nest-api configurado, con apikey. Sin respaldo a otros ambientes: el respaldo hacia QA
-  // devolvía el catálogo de QA en prod (faltaban productores nuevos) y ocultaba el 401/403.
-  const response = await axios.post(
-    `${getBaseUrl()}/api/v1/valrep/brokers`,
-    {},
-    { headers: buildHeaders(getNestMonitorAppIdHeader()), timeout: getTimeout(), validateStatus: () => true },
-  );
-  if (response.status < 200 || response.status >= 300 || response.data?.status === false) {
-    const err = new Error(formatNestApiErrorMessage(response.data, `nest-api brokers HTTP ${response.status}`));
-    err.response = { status: response.status };
-    throw err;
+async function getValrepBrokers(cproducto) {
+  const prod = cproducto != null ? String(cproducto).trim() : '';
+  const nestUrl = `${getBaseUrl()}/api/v1/valrep/brokers`;
+
+  let raw = [];
+
+  if (!prod) {
+    // Solo el nest-api configurado, con apikey. Sin respaldo a otros ambientes: el respaldo hacia QA
+    // devolvía el catálogo de QA en prod (faltaban productores nuevos) y ocultaba el 401/403.
+    const response = await axios.post(
+      nestUrl,
+      {},
+      { headers: buildHeaders(getNestMonitorAppIdHeader()), timeout: getTimeout(), validateStatus: () => true },
+    );
+    if (response.status < 200 || response.status >= 300 || response.data?.status === false) {
+      const err = new Error(formatNestApiErrorMessage(response.data, `nest-api brokers HTTP ${response.status}`));
+      err.response = { status: response.status };
+      throw err;
+    }
+    raw = response.data?.data?.broker ?? response.data?.broker ?? [];
+  } else {
+    const body = { cproducto: prod };
+    // Sin default hardcodeado: el endpoint de SysIP-backend debe venir del mismo ambiente.
+    const sysipBase = String(
+      process.env.LAMUNDIAL_CARDS_URL || process.env.LAMUNDIAL_EMISSION_URL || process.env.LAMUNDIAL_BASE_URL || '',
+    ).trim().replace(/\/$/, '');
+    const sysipPrimary = sysipBase ? `${sysipBase}/api/v1/valrep/brokers` : '';
+
+    // Cuando se pide filtro por producto, consultar primero SysIP-backend (soporta { cproducto }).
+    const urls = [...new Set([sysipPrimary, nestUrl].filter(Boolean))];
+
+    let filteredMatched = false;
+    let lastError = null;
+
+    for (const url of urls) {
+      try {
+        const headers = url === nestUrl
+          ? buildHeaders(getNestMonitorAppIdHeader())
+          : { 'Content-Type': 'application/json' };
+        const response = await axios.post(
+          url,
+          body,
+          {
+            headers,
+            timeout: 10_000,
+            validateStatus: () => true,
+          },
+        );
+        if (response.status >= 200 && response.status < 300 && response.data?.status !== false) {
+          const list = response.data?.data?.broker ?? response.data?.broker ?? [];
+          // Fail-closed: solo se acepta la lista confirmada como filtrada por producto.
+          if (response.data?.data?.filtered === true) {
+            raw = list;
+            filteredMatched = true;
+            break;
+          }
+        }
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    if (!filteredMatched) {
+      const detail = lastError ? `: ${lastError instanceof Error ? lastError.message : String(lastError)}` : '';
+      const err = new Error(`No se pudo obtener la lista filtrada de productores para el producto ${prod}${detail}`);
+      err.code = 'BROKERS_FILTER_UNAVAILABLE';
+      err.httpStatus = 502;
+      throw err;
+    }
   }
-  const raw = response.data?.data?.broker ?? response.data?.broker ?? [];
 
   return raw
     .map((b) => ({

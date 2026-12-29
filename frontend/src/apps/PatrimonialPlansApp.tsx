@@ -1,12 +1,14 @@
-import { useEffect } from 'react';
+import { ObservacionModal } from '../features/plans/ObservacionModal';
+import { useEffect, useState } from 'react';
 import { PatrimonialPlansStep } from '../features/plans/PatrimonialPlansStep';
 import { useWizardStore } from '../store/wizardStore';
 import { toast } from '../store/toastStore';
 import { validatePlanReady } from '../lib/planContinue';
 import { isCotizadorFlow } from '../lib/cotizador-flow';
 import { EmissionPlanShell } from './EmissionPlanShell';
-import { getEffectiveSsoMetadata, shouldShowProductorSelector } from '../lib/productor-selector';
+import { getEffectiveSsoMetadata, isEmbarcacionesMeta, shouldShowProductorSelector } from '../lib/productor-selector';
 import { useDeferredPaymentLink } from '../hooks/useDeferredPaymentLink';
+import { getMissingEmbarcacionesExtraDocs, requiresEmbarcacionesExtraDocs } from '../lib/embarcaciones-plans';
 
 /**
  * Paso 4 — Patrimonial (Riesgos Generales, ramo 28).
@@ -16,6 +18,7 @@ export default function PatrimonialPlansApp() {
   const {
     category, selectedPlan, quoteState, quote, goTo,
   } = useWizardStore();
+  const [observacionOpen, setObservacionOpen] = useState(false);
   const cotizador = isCotizadorFlow();
   const deferredLink = useDeferredPaymentLink('patrimonial');
 
@@ -53,6 +56,30 @@ export default function PatrimonialPlansApp() {
 
     if (!validatePlanReady(category, selectedPlan, quoteState, quote)) return;
 
+    const meta = getEffectiveSsoMetadata();
+    const embarcaciones = isEmbarcacionesMeta(meta);
+    if (requiresEmbarcacionesExtraDocs(embarcaciones, quote?.mprimaext)) {
+      const missing = getMissingEmbarcacionesExtraDocs(
+        useWizardStore.getState().patrimoniales?.recaudosAdicionales,
+      );
+      if (missing.length > 0) {
+        toast.warning(
+          'Documentación requerida',
+          'Para primas mayores a USD 200 debes adjuntar: recibo de servicio público, referencia bancaria vigente y última declaración de ISLR.',
+        );
+        return;
+      }
+    }
+    const backoffice = shouldShowProductorSelector(meta) || String(meta.origen ?? '').toLowerCase() === 'backoffice';
+    const marketplace = String(meta.origen ?? meta.source ?? '').trim().toLowerCase() === 'marketplace';
+    if (embarcaciones && backoffice && !marketplace) {
+      setObservacionOpen(true);
+      return;
+    }
+    avanzar();
+  }
+
+  function avanzar() {
     toast.success(
       '¡Plan patrimonial seleccionado!',
       `Plan ${selectedPlan!.name} listo para emitir.`,
@@ -88,6 +115,15 @@ export default function PatrimonialPlansApp() {
       deferredLinkResult={deferredLink.cardNode}
     >
       <PatrimonialPlansStep />
+      {observacionOpen && <ObservacionModal
+        initialValue={useWizardStore.getState().patrimoniales?.observacion ?? ''}
+        onClose={() => setObservacionOpen(false)}
+        onConfirm={observacion => {
+          useWizardStore.getState().setPatrimoniales({ observacion });
+          setObservacionOpen(false);
+          avanzar();
+        }}
+      />}
     </EmissionPlanShell>
   );
 }

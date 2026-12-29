@@ -27,7 +27,10 @@ function fakeRes() {
 /** Ejecuta fn con quoteGeneralRisks reemplazado y devuelve los argumentos con que se llamó. */
 async function capturarCotizacion(fn) {
   const original = patrimonialClient.quoteGeneralRisks;
+  const originalBcv = patrimonialClient.fetchCurrentBcvUsdRate;
   let args = null;
+  // handleEmit consulta la tasa BCV vigente en servidor antes de cotizar.
+  patrimonialClient.fetchCurrentBcvUsdRate = async () => 935.4819;
   patrimonialClient.quoteGeneralRisks = async (a) => {
     args = a;
     const err = new Error('stub: detener tras capturar la cotizacion');
@@ -38,6 +41,7 @@ async function capturarCotizacion(fn) {
     await fn();
   } finally {
     patrimonialClient.quoteGeneralRisks = original;
+    patrimonialClient.fetchCurrentBcvUsdRate = originalBcv;
   }
   return args;
 }
@@ -51,7 +55,8 @@ test('cotizar sin seleccion (usuario productor): payload sin campos de canal', a
   ));
   assert.ok(args, 'debio cotizar');
   assert.equal(tieneCanal(args), false);
-  assert.deepEqual(Object.keys(args).sort(), ['cplan', 'cramo', 'cuotas', 'ifrecuencia', 'pdescuento', 'precargo', 'ptasamon'].sort());
+  // La tasa ya no se toma del cliente: quoteGeneralRisks resuelve la tasa BCV vigente en servidor.
+  assert.deepEqual(Object.keys(args).sort(), ['cplan', 'cramo', 'cuotas', 'ifrecuencia', 'pdescuento', 'precargo'].sort());
 });
 
 test('cotizar: productor sin permiso que manda otro productor no altera el payload', async () => {
