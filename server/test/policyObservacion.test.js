@@ -110,5 +110,32 @@ test('fallo al guardar la observación conserva la emisión y el DTO de Nest', a
   await handleEmit({ body: { state }, query: {}, nexusMetadata: {} }, res);
   assert.equal(res.code, 201);
   assert.equal(res.body.cnpoliza, 'P1');
+  assert.equal(res.body.observacionSaved, false);
+  assert.deepEqual(res.body.warnings, ['No se pudo guardar la observación técnica de la póliza.']);
   assert.equal(JSON.stringify(payload).includes('texto interno'), false);
+});
+
+test('handleEmit agrega warnings y observacionSaved: false cuando savePolicyObservacion retorna saved: false, y los omite si guarda ok', async t => {
+  t.mock.method(client, 'fetchCurrentBcvUsdRate', async () => 100);
+  t.mock.method(client, 'quoteGeneralRisks', async () => ({ mprima: 100, mprimaext: 1, ptasa: 100 }));
+  t.mock.method(client, 'createEmissionGeneralRisk', async () => ({
+    status: true, cnpoliza: 'P2', lapso: 2026, mes: 12,
+  }));
+  t.mock.method(axios, 'post', async () => ({ status: 200, data: { success: true, saved: [] } }));
+
+  const state = { tomador: {}, selectedPlan: { cplan: 'EMB1' }, patrimoniales: { observacion: 'nota tecnica' } };
+
+  t.mock.method(client, 'savePolicyObservacion', async () => ({ saved: false, updated: 0 }));
+  const resFail = { status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+  await handleEmit({ body: { state }, query: {}, nexusMetadata: {} }, resFail);
+  assert.equal(resFail.code, 201);
+  assert.equal(resFail.body.observacionSaved, false);
+  assert.deepEqual(resFail.body.warnings, ['No se pudo guardar la observación técnica de la póliza.']);
+
+  t.mock.method(client, 'savePolicyObservacion', async () => ({ saved: true, updated: 1 }));
+  const resOk = { status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+  await handleEmit({ body: { state }, query: {}, nexusMetadata: {} }, resOk);
+  assert.equal(resOk.code, 201);
+  assert.equal('warnings' in resOk.body, false);
+  assert.equal('observacionSaved' in resOk.body, false);
 });

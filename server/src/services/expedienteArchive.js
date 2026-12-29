@@ -66,6 +66,81 @@ function buildNomenclatura(emission) {
   return [recibo || 'sRecibo', yy, mes, poliza || 'sPoliza'].join('-');
 }
 
+function getAllowedOcrOrigins() {
+  const origins = new Set();
+  const candidates = [
+    process.env.OCR_API_URL || 'http://127.0.0.1:4001',
+    ...String(process.env.OCR_PUBLIC_ORIGIN || '').split(','),
+  ];
+  for (const candidate of candidates) {
+    const value = String(candidate || '').trim();
+    if (!value) continue;
+    try {
+      const parsed = new URL(value);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        origins.add(parsed.origin);
+      }
+    } catch {
+      // Ignorar orígenes inválidos en variables de entorno.
+    }
+  }
+  return origins;
+}
+
+function hasUnsafePathSegments(pathname) {
+  return pathname.split('/').some((seg) => seg === '.' || seg === '..');
+}
+
+/**
+ * Valida y normaliza una URL de archivo OCR al pathname canónico `/files/...`.
+ * Rechaza URLs externas, esquemas no permitidos, caracteres de control, backslashes y path traversal.
+ * @param {unknown} rawUrl
+ * @returns {string | null}
+ */
+function normalizeOcrFilePath(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /[\x00-\x1f\x7f\\]/.test(trimmed)) return null;
+
+  let parsed;
+  let rawPath;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+    rawPath = trimmed.split(/[?#]/, 1)[0];
+    try {
+      parsed = new URL(trimmed, 'http://local.invalid');
+    } catch {
+      return null;
+    }
+  } else if (/^https?:\/\//i.test(trimmed)) {
+    const match = trimmed.match(/^https?:\/\/[^/?#]+(\/[^?#]*)?/i);
+    rawPath = match?.[1] || '';
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return null;
+    }
+    if (parsed.username || parsed.password) return null;
+    if (!getAllowedOcrOrigins().has(parsed.origin)) return null;
+  } else {
+    return null;
+  }
+
+  if (hasUnsafePathSegments(rawPath)) return null;
+
+  let decodedPathname;
+  try {
+    decodedPathname = decodeURIComponent(parsed.pathname);
+  } catch {
+    return null;
+  }
+  if (/[\x00-\x1f\x7f\\]/.test(decodedPathname)) return null;
+  if (hasUnsafePathSegments(decodedPathname)) return null;
+  if (!/^\/(?:ocr\/)?files\/.+/.test(parsed.pathname)) return null;
+  if (!/^\/(?:ocr\/)?files\/.+/.test(decodedPathname)) return null;
+
+  return parsed.pathname.replace(/^\/ocr(?=\/files\/)/, '');
+}
+
 /**
  * @param {object} documents
  * @param {object} [recaudosAdicionales]
@@ -77,7 +152,7 @@ function filesFromDocuments(documents, recaudosAdicionales) {
   const out = [];
   const seen = new Set();
   for (const key of DOC_KEYS) {
-    const docUrl = docs[key]?.file?.url;
+    const docUrl = normalizeOcrFilePath(docs[key]?.file?.url);
     if (docUrl) {
       out.push({
         url: docUrl,
@@ -87,7 +162,7 @@ function filesFromDocuments(documents, recaudosAdicionales) {
       seen.add(key);
       continue;
     }
-    const extraUrl = extra[key]?.url;
+    const extraUrl = normalizeOcrFilePath(extra[key]?.url);
     if (extraUrl && !seen.has(key)) {
       out.push({
         url: extraUrl,
@@ -168,6 +243,7 @@ async function archiveExpedienteAfterEmit(args) {
 module.exports = {
   resolveTitularCedula,
   buildNomenclatura,
+  normalizeOcrFilePath,
   filesFromDocuments,
   archiveExpedienteAfterEmit,
 };

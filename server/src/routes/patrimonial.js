@@ -8,13 +8,14 @@
  *   POST /api/patrimonial/generalRisks         → alias directo para emisión
  */
 const express = require('express');
+const { Transform } = require('stream');
 const axios = require('axios');
 const patrimonialClient = require('../services/patrimonialClient');
 const nestApiClient = require('../services/nestApiClient');
 const { mapWizardToGeneralRisksEmitDto } = require('../services/patrimonialMapper');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
 const { recordFuneralEmissionFlexible } = require('../services/nexusFuneralSubmission');
-const { archiveExpedienteAfterEmit } = require('../services/expedienteArchive');
+const { archiveExpedienteAfterEmit, normalizeOcrFilePath } = require('../services/expedienteArchive');
 
 const { resolveEntityContext } = require('../services/canalClient');
 const { puedeElegirProductor, withNexusMetadata } = require('../lib/nexusMetadata');
@@ -195,6 +196,51 @@ function isEmbarcacionesSource(source) {
     || String(source.xform ?? '').toLowerCase().includes('embarcacion');
 }
 
+function hasVerifiedNexusMetadata(req) {
+  return Boolean(
+    req?.nexusMetadata
+    && typeof req.nexusMetadata === 'object'
+    && Object.keys(req.nexusMetadata).length > 0
+  );
+}
+
+function isEmbarcacionesPlanCode(cplan) {
+  return /^(?:EMB\d*|ER\d+|EC\d+|RCE\d*)$/i.test(String(cplan ?? '').trim());
+}
+
+function isEmbarcacionesCotizacion(cotizacion) {
+  return Array.isArray(cotizacion?.coberturas)
+    && cotizacion.coberturas.some(
+      (c) => String(c?.cproducto ?? '').trim().toUpperCase() === 'EMB',
+    );
+}
+
+function resolveEmbarcacionUsoCategoria(uso) {
+  const normalized = String(uso ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+  if (!normalized) return null;
+  if (normalized.includes('recreo') || normalized.includes('deportiv')) return 'recreo';
+  if (
+    normalized.includes('comercial')
+    || normalized.includes('carga')
+    || normalized.includes('pasajer')
+  ) {
+    return 'comercial';
+  }
+  return null;
+}
+
+function resolveEmbarcacionesPlanCategory(cplan) {
+  const code = String(cplan ?? '').trim();
+  if (/^ER\d/i.test(code)) return 'recreo';
+  if (/^EC\d/i.test(code)) return 'comercial';
+  return null;
+}
+
+const MAX_RECAUDO_BYTES = 26 * 1024 * 1024;
 const EMBARCACIONES_EXTRA_DOCS_THRESHOLD_USD = 200;
 const EMBARCACIONES_EXTRA_DOC_KEYS = [
   'recibo_servicio',
@@ -202,20 +248,118 @@ const EMBARCACIONES_EXTRA_DOC_KEYS = [
   'declaracion_islr',
 ];
 
-function getMissingEmbarcacionesExtraDocs(state) {
+function resolveEmbarcacionesExtraDocPath(state, key) {
   const recaudos = state?.patrimoniales?.recaudosAdicionales;
   const documents = state?.documents;
-  return EMBARCACIONES_EXTRA_DOC_KEYS.filter((key) => {
-    const recaudoUrl = typeof recaudos?.[key]?.url === 'string' ? recaudos[key].url.trim() : '';
-    const docUrl = typeof documents?.[key]?.file?.url === 'string' ? documents[key].file.url.trim() : '';
-    return !recaudoUrl && !docUrl;
-  });
+  return normalizeOcrFilePath(recaudos?.[key]?.url)
+    || normalizeOcrFilePath(documents?.[key]?.file?.url)
+    || null;
 }
 
-/** Detecta el flujo de Embarcaciones (cproducto EMB o xform de embarcación). */
-function isEmbarcacionesFlow(state, req) {
-  return [state?.metadataCanal, req?.nexusMetadata, state?.selectedPlan, state]
-    .some(isEmbarcacionesSource);
+function getMissingEmbarcacionesExtraDocs(state) {
+  return EMBARCACIONES_EXTRA_DOC_KEYS.filter(
+    (key) => !resolveEmbarcacionesExtraDocPath(state, key),
+  );
+}
+
+async function verifyEmbarcacionesExtraDocsExist(state) {
+  const missingBeforeHead = getMissingEmbarcacionesExtraDocs(state);
+  if (missingBeforeHead.length > 0) {
+    return { ok: false, missing: missingBeforeHead, unavailable: false };
+  }
+
+  const entries = EMBARCACIONES_EXTRA_DOC_KEYS.map((key) => ({
+    key,
+    normalizedPath: resolveEmbarcacionesExtraDocPath(state, key),
+  }));
+
+  const ocrBase = String(process.env.OCR_API_URL || 'http://127.0.0.1:4001').replace(/\/$/, '');
+  const checks = await Promise.all(entries.map(async ({ key, normalizedPath }) => {
+    try {
+      const response = await axios.head(`${ocrBase}${normalizedPath}`, {
+        timeout: 3000,
+        validateStatus: () => true,
+      });
+      const status = Number(response?.status);
+      if (status >= 200 && status < 300) {
+        return { key, result: 'exists' };
+      }
+      if (status === 404 || status === 400 || status === 403) {
+        return { key, result: 'missing' };
+      }
+      return { key, result: 'unavailable' };
+    } catch {
+      return { key, result: 'unavailable' };
+    }
+  }));
+
+  if (checks.some((item) => item.result === 'unavailable')) {
+    return { ok: false, missing: [], unavailable: true };
+  }
+  const missing = checks.filter((item) => item.result === 'missing').map((item) => item.key);
+  if (missing.length > 0) {
+    return { ok: false, missing, unavailable: false };
+  }
+  return { ok: true, missing: [], unavailable: false };
+}
+
+/** Detecta el flujo de Embarcaciones priorizando señales del servidor. */
+function isEmbarcacionesFlow(state, req, cotizacion = null, cplan = undefined) {
+  const effectivePlan = cplan !== undefined
+    ? cplan
+    : (state?.selectedPlan?.cplan ?? state?.cplan);
+  if (
+    isEmbarcacionesSource(req?.nexusMetadata)
+    || isEmbarcacionesCotizacion(cotizacion)
+    || isEmbarcacionesPlanCode(effectivePlan)
+  ) {
+    return true;
+  }
+  if (!hasVerifiedNexusMetadata(req)) {
+    return [state?.metadataCanal, state?.selectedPlan, state].some(isEmbarcacionesSource);
+  }
+  return false;
+}
+
+async function validateEmbProductor(cproductor) {
+  const productorEfectivo = Number(cproductor);
+  if (!Number.isFinite(productorEfectivo) || productorEfectivo <= 0) {
+    return { ok: true };
+  }
+  let allowedBrokers;
+  try {
+    allowedBrokers = await nestApiClient.getValrepBrokers('EMB');
+  } catch (brokersErr) {
+    const msg = brokersErr instanceof Error ? brokersErr.message : String(brokersErr);
+    console.error('[patrimonial/emision] no se pudo validar productor EMB:', msg);
+    return {
+      ok: false,
+      status: brokersErr.httpStatus || 502,
+      body: {
+        success: false,
+        status: false,
+        code: brokersErr.code || 'BROKERS_FILTER_UNAVAILABLE',
+        message: msg,
+        stage: 'emit',
+      },
+    };
+  }
+  const habilitado = Array.isArray(allowedBrokers)
+    && allowedBrokers.some((b) => Number(b.code) === productorEfectivo);
+  if (!habilitado) {
+    return {
+      ok: false,
+      status: 403,
+      body: {
+        success: false,
+        status: false,
+        code: 'PRODUCTOR_NOT_ALLOWED_FOR_PRODUCT',
+        message: 'El productor seleccionado no está habilitado para emitir este producto.',
+        stage: 'emit',
+      },
+    };
+  }
+  return { ok: true };
 }
 
 // ── POST /cotizacion /quote-generalRisks ──────────────────────────────────────
@@ -464,35 +608,13 @@ async function handleEmit(req, res) {
 
   // Revalidación en servidor: si un técnico eligió productor, debe estar habilitado para EMB.
   // Sin selección aplicada se emite con el productor del JWT y no se consulta la lista.
-  if (seleccionAplicada && isEmbarcacionesFlow(state, req)) {
-    const productorEfectivo = Number(cproductor);
-    if (Number.isFinite(productorEfectivo) && productorEfectivo > 0) {
-      let allowedBrokers;
-      try {
-        allowedBrokers = await nestApiClient.getValrepBrokers('EMB');
-      } catch (brokersErr) {
-        const msg = brokersErr instanceof Error ? brokersErr.message : String(brokersErr);
-        console.error('[patrimonial/emision] no se pudo validar productor EMB:', msg);
-        return res.status(brokersErr.httpStatus || 502).json({
-          success: false,
-          status: false,
-          code: brokersErr.code || 'BROKERS_FILTER_UNAVAILABLE',
-          message: msg,
-          stage: 'emit',
-        });
-      }
-      const habilitado = Array.isArray(allowedBrokers)
-        && allowedBrokers.some((b) => Number(b.code) === productorEfectivo);
-      if (!habilitado) {
-        return res.status(403).json({
-          success: false,
-          status: false,
-          code: 'PRODUCTOR_NOT_ALLOWED_FOR_PRODUCT',
-          message: 'El productor seleccionado no está habilitado para emitir este producto.',
-          stage: 'emit',
-        });
-      }
+  let embProductorValidated = false;
+  if (seleccionAplicada && isEmbarcacionesFlow(state, req, null, cplan)) {
+    const check = await validateEmbProductor(cproductor);
+    if (!check.ok) {
+      return res.status(check.status).json(check.body);
     }
+    embProductorValidated = true;
   }
 
   try {
@@ -508,17 +630,51 @@ async function handleEmit(req, res) {
       ...canalCotizacion,
     });
 
+    const isEmbFlow = isEmbarcacionesFlow(state, req, cotizacion, cplan);
+    if (!embProductorValidated && seleccionAplicada && isEmbFlow) {
+      const check = await validateEmbProductor(cproductor);
+      if (!check.ok) {
+        return res.status(check.status).json(check.body);
+      }
+      embProductorValidated = true;
+    }
+
+    if (isEmbFlow) {
+      const usoCategory = resolveEmbarcacionUsoCategoria(state?.patrimoniales?.embarcacion?.uso);
+      const planCategory = resolveEmbarcacionesPlanCategory(cplan);
+      if (usoCategory && planCategory && usoCategory !== planCategory) {
+        return res.status(400).json({
+          success: false,
+          status: false,
+          code: 'PLAN_USO_MISMATCH',
+          message: 'El plan seleccionado no corresponde al uso declarado de la embarcación.',
+          stage: 'emit',
+        });
+      }
+    }
+
+    // spCalculoRiesgoGeneral siempre cotiza prima anual (@cuotas = 1), por lo que
+    // cotizacion.mprimaext corresponde siempre a prima anual USD.
     if (
-      isEmbarcacionesFlow(state, req)
+      isEmbFlow
       && Number(cotizacion?.mprimaext) > EMBARCACIONES_EXTRA_DOCS_THRESHOLD_USD
     ) {
-      const missing = getMissingEmbarcacionesExtraDocs(state);
-      if (missing.length > 0) {
+      const verification = await verifyEmbarcacionesExtraDocsExist(state);
+      if (verification.unavailable) {
+        return res.status(503).json({
+          success: false,
+          status: false,
+          code: 'OCR_VERIFY_UNAVAILABLE',
+          message: 'No se pudo verificar los recaudos cargados en el servicio documental. Intente nuevamente.',
+          stage: 'emit',
+        });
+      }
+      if (!verification.ok) {
         return res.status(400).json({
           success: false,
           status: false,
           code: 'MISSING_REQUIRED_DOCS',
-          missing,
+          missing: verification.missing,
           message: 'Para primas mayores a USD 200 se requieren recibo de servicio público, referencia bancaria y última declaración de ISLR.',
           stage: 'emit',
         });
@@ -539,15 +695,20 @@ async function handleEmit(req, res) {
 
     // 3. Emite contra nest-api generalRisks
     const emitted = await patrimonialClient.createEmissionGeneralRisk(payload);
+    const warnings = [];
     const obs = String(state?.patrimoniales?.observacion ?? state?.observacion ?? '').trim().slice(0, 255);
     if (obs && emitted.cnpoliza) {
       try {
-        await patrimonialClient.savePolicyObservacion({
+        const obsResult = await patrimonialClient.savePolicyObservacion({
           cnpoliza: emitted.cnpoliza, fanopol: emitted.fanopol ?? emitted.lapso,
           fmespol: emitted.fmespol ?? emitted.mes, xobserva: obs, cusuario: meta.cusuario,
         });
+        if (!obsResult?.saved) {
+          warnings.push('No se pudo guardar la observación técnica de la póliza.');
+        }
       } catch (error) {
         console.warn('[Patrimonial] No se pudo guardar la observación:', error.message);
+        warnings.push('No se pudo guardar la observación técnica de la póliza.');
       }
     }
 
@@ -601,6 +762,7 @@ async function handleEmit(req, res) {
       mes: emitted.mes,
       cnrecibo: emitted.cnrecibo,
       ncuota: emitted.ncuota,
+      ...(warnings.length > 0 ? { warnings, observacionSaved: false } : {}),
       policy: {
         number: emitted.cnpoliza,
         cnpoliza: emitted.cnpoliza,
@@ -650,13 +812,31 @@ async function handleUploadRecaudo(req, res) {
     });
   }
 
+  const rawContentLength = req.headers?.['content-length'];
+  let normalizedContentLength = null;
+  if (rawContentLength !== undefined) {
+    const clStr = Array.isArray(rawContentLength)
+      ? rawContentLength.join(',')
+      : String(rawContentLength).trim();
+    if (clStr !== '') {
+      const parsedLength = /^\d+$/.test(clStr) ? Number(clStr) : NaN;
+      if (!Number.isSafeInteger(parsedLength) || parsedLength > MAX_RECAUDO_BYTES) {
+        return res.status(413).json({
+          success: false,
+          code: 'PAYLOAD_TOO_LARGE',
+          message: 'El archivo excede el tamaño máximo permitido (25 MB).',
+        });
+      }
+      normalizedContentLength = clStr;
+    }
+  }
+
   const ocrBase = String(process.env.OCR_API_URL || 'http://127.0.0.1:4001').replace(/\/$/, '');
   const headers = {
     'content-type': contentType,
   };
-  const contentLength = req.headers?.['content-length'];
-  if (contentLength != null && String(contentLength).trim() !== '') {
-    headers['content-length'] = String(contentLength).trim();
+  if (normalizedContentLength != null) {
+    headers['content-length'] = normalizedContentLength;
   }
   const internalKey = process.env.EXPEDIENTE_INTERNAL_KEY;
   if (internalKey) {
@@ -671,18 +851,56 @@ async function handleUploadRecaudo(req, res) {
     headers['x-empresa-nombre'] = empresaNombre;
   }
 
+  let uploadBody = req;
+  let sizeExceeded = false;
+  let controller = null;
+  let limiter = null;
+
+  if (typeof req.pipe === 'function') {
+    controller = new AbortController();
+    let totalBytes = 0;
+    limiter = new Transform({
+      transform(chunk, _encoding, callback) {
+        totalBytes += Buffer.isBuffer(chunk) ? chunk.length : Buffer.byteLength(chunk);
+        if (totalBytes > MAX_RECAUDO_BYTES) {
+          sizeExceeded = true;
+          controller.abort();
+          const limitErr = new Error('PAYLOAD_TOO_LARGE');
+          limitErr.code = 'PAYLOAD_TOO_LARGE';
+          if (typeof req.unpipe === 'function') req.unpipe(limiter);
+          callback(limitErr);
+          if (typeof req.resume === 'function') req.resume();
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+    limiter.on('error', () => {});
+    if (typeof req.on === 'function') req.on('error', () => {});
+    req.pipe(limiter);
+    uploadBody = limiter;
+  }
+
   try {
     const upstream = await axios.post(
       `${ocrBase}/api/documents/upload-internal`,
-      req,
+      uploadBody,
       {
         headers,
-        maxBodyLength: 26 * 1024 * 1024,
-        maxContentLength: 26 * 1024 * 1024,
+        maxBodyLength: MAX_RECAUDO_BYTES,
+        maxContentLength: MAX_RECAUDO_BYTES,
         timeout: 30000,
         validateStatus: () => true,
+        ...(controller ? { signal: controller.signal } : {}),
       },
     );
+    if (sizeExceeded) {
+      return res.status(413).json({
+        success: false,
+        code: 'PAYLOAD_TOO_LARGE',
+        message: 'El archivo excede el tamaño máximo permitido (25 MB).',
+      });
+    }
     const payload = upstream.data && typeof upstream.data === 'object'
       ? upstream.data
       : {
@@ -693,6 +911,13 @@ async function handleUploadRecaudo(req, res) {
       };
     return res.status(upstream.status).json(payload);
   } catch (err) {
+    if (sizeExceeded || err?.code === 'PAYLOAD_TOO_LARGE') {
+      return res.status(413).json({
+        success: false,
+        code: 'PAYLOAD_TOO_LARGE',
+        message: 'El archivo excede el tamaño máximo permitido (25 MB).',
+      });
+    }
     const msg = err instanceof Error ? err.message : String(err);
     console.error('[patrimonial/recaudos]', msg);
     return res.status(502).json({
@@ -700,6 +925,11 @@ async function handleUploadRecaudo(req, res) {
       code: 'OCR_UPLOAD_UNAVAILABLE',
       message: 'No se pudo subir el recaudo al servicio documental.',
     });
+  } finally {
+    if (limiter) {
+      if (typeof req.unpipe === 'function') req.unpipe(limiter);
+      if (!limiter.destroyed && !limiter.readableEnded) limiter.destroy();
+    }
   }
 }
 
@@ -709,5 +939,11 @@ module.exports = router;
 module.exports.handleEmit = handleEmit;
 module.exports.handleQuote = handleQuote;
 module.exports.handleUploadRecaudo = handleUploadRecaudo;
+module.exports.verifyEmbarcacionesExtraDocsExist = verifyEmbarcacionesExtraDocsExist;
 // Expuesto solo para pruebas.
 module.exports.patrimonialCanalMeta = patrimonialCanalMeta;
+module.exports.getMissingEmbarcacionesExtraDocs = getMissingEmbarcacionesExtraDocs;
+module.exports.isEmbarcacionesFlow = isEmbarcacionesFlow;
+module.exports.isEmbarcacionesPlanCode = isEmbarcacionesPlanCode;
+module.exports.isEmbarcacionesCotizacion = isEmbarcacionesCotizacion;
+module.exports.MAX_RECAUDO_BYTES = MAX_RECAUDO_BYTES;

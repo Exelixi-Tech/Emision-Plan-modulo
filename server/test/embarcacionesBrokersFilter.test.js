@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const axios = require('axios');
 const nestApiClient = require('../src/services/nestApiClient');
 const patrimonialClient = require('../src/services/patrimonialClient');
-const { handleEmit } = require('../src/routes/patrimonial');
+const { handleEmit, isEmbarcacionesFlow } = require('../src/routes/patrimonial');
 
 const SYSIP_ENV_KEYS = ['LAMUNDIAL_CARDS_URL', 'LAMUNDIAL_EMISSION_URL', 'LAMUNDIAL_BASE_URL'];
 
@@ -219,4 +219,146 @@ test('handleEmit EMB: permite continuar cuando el productor esta en la lista fil
   assert.equal(quoteArgs.ptasamon, 935.4819);
   assert.equal(quoteArgs.cproductor, '207');
   assert.equal(emit.mock.callCount(), 1);
+});
+
+test('isEmbarcacionesFlow: cliente que omite cproducto en state no evade productor EMB ni recaudos > 200', async (t) => {
+  const brokers = t.mock.method(nestApiClient, 'getValrepBrokers', async () => [{ code: 207, label: 'NAMIAS MEZA, PEDRO' }]);
+  t.mock.method(patrimonialClient, 'fetchCurrentBcvUsdRate', async () => 935.4819);
+  const emit = t.mock.method(patrimonialClient, 'createEmissionGeneralRisk', async () => ({ cnpoliza: 'P-NEVER' }));
+
+  // Caso 1: JWT con cproducto: 'EMB' omitiendo state.metadataCanal.cproducto y state.selectedPlan.cproducto
+  t.mock.method(patrimonialClient, 'quoteGeneralRisks', async () => ({
+    mprima: 233870.48,
+    mprimaext: 250,
+    ptasa: 935.4819,
+  }));
+  const resJwtBroker = fakeRes();
+  await handleEmit({
+    nexusMetadata: { origen: 'backoffice', crol: 1, cproductor: '80080', cproducto: 'EMB' },
+    query: {},
+    body: {
+      state: {
+        tomador: { tipoDoc: 'V', identificacion: '123' },
+        selectedPlan: { cplan: 'PLANX' },
+        cramo: 28,
+        metadataCanal: { productorSeleccionado: true, cproductor: '348', centidad: 'P', citem: '348' },
+      },
+    },
+  }, resJwtBroker);
+  assert.equal(resJwtBroker.statusCode, 403);
+  assert.equal(resJwtBroker.body.code, 'PRODUCTOR_NOT_ALLOWED_FOR_PRODUCT');
+
+  const resJwtDocs = fakeRes();
+  await handleEmit({
+    nexusMetadata: { origen: 'marketplace', cproductor: '80080', cproducto: 'EMB' },
+    query: {},
+    body: {
+      state: {
+        tomador: { tipoDoc: 'V', identificacion: '123' },
+        selectedPlan: { cplan: 'PLANX' },
+        cramo: 28,
+        metadataCanal: {},
+      },
+    },
+  }, resJwtDocs);
+  assert.equal(resJwtDocs.statusCode, 400);
+  assert.equal(resJwtDocs.body.code, 'MISSING_REQUIRED_DOCS');
+
+  // Caso 2: plan ER1 / EMB1 sin cproducto en JWT ni en state
+  for (const cplan of ['ER1', 'EMB1']) {
+    const resPlanBroker = fakeRes();
+    await handleEmit({
+      nexusMetadata: { origen: 'backoffice', crol: 1, cproductor: '80080' },
+      query: {},
+      body: {
+        state: {
+          tomador: { tipoDoc: 'V', identificacion: '123' },
+          selectedPlan: { cplan },
+          cramo: 28,
+          metadataCanal: { productorSeleccionado: true, cproductor: '348', centidad: 'P', citem: '348' },
+        },
+      },
+    }, resPlanBroker);
+    assert.equal(resPlanBroker.statusCode, 403, cplan);
+    assert.equal(resPlanBroker.body.code, 'PRODUCTOR_NOT_ALLOWED_FOR_PRODUCT', cplan);
+
+    const resPlanDocs = fakeRes();
+    await handleEmit({
+      nexusMetadata: { origen: 'marketplace', cproductor: '80080' },
+      query: {},
+      body: {
+        state: {
+          tomador: { tipoDoc: 'V', identificacion: '123' },
+          selectedPlan: { cplan },
+          cramo: 28,
+          metadataCanal: {},
+        },
+      },
+    }, resPlanDocs);
+    assert.equal(resPlanDocs.statusCode, 400, cplan);
+    assert.equal(resPlanDocs.body.code, 'MISSING_REQUIRED_DOCS', cplan);
+  }
+
+  // Caso 3: cotizacion.coberturas[].cproducto === 'EMB' (plan no reconocido en regex y sin cproducto en JWT/state)
+  t.mock.method(patrimonialClient, 'quoteGeneralRisks', async () => ({
+    mprima: 233870.48,
+    mprimaext: 250,
+    ptasa: 935.4819,
+    coberturas: [{ xcobertura: 'RC Embarcacion', cproducto: 'EMB', mprima: 233870.48, mprimaext: 250 }],
+  }));
+  const resCotBroker = fakeRes();
+  await handleEmit({
+    nexusMetadata: { origen: 'backoffice', crol: 1, cproductor: '80080' },
+    query: {},
+    body: {
+      state: {
+        tomador: { tipoDoc: 'V', identificacion: '123' },
+        selectedPlan: { cplan: 'MARINO1' },
+        cramo: 28,
+        metadataCanal: { productorSeleccionado: true, cproductor: '348', centidad: 'P', citem: '348' },
+      },
+    },
+  }, resCotBroker);
+  assert.equal(resCotBroker.statusCode, 403);
+  assert.equal(resCotBroker.body.code, 'PRODUCTOR_NOT_ALLOWED_FOR_PRODUCT');
+
+  const resCotDocs = fakeRes();
+  await handleEmit({
+    nexusMetadata: { origen: 'marketplace', cproductor: '80080' },
+    query: {},
+    body: {
+      state: {
+        tomador: { tipoDoc: 'V', identificacion: '123' },
+        selectedPlan: { cplan: 'MARINO1' },
+        cramo: 28,
+        metadataCanal: {},
+      },
+    },
+  }, resCotDocs);
+  assert.equal(resCotDocs.statusCode, 400);
+  assert.equal(resCotDocs.body.code, 'MISSING_REQUIRED_DOCS');
+
+  assert.equal(brokers.mock.callCount(), 4);
+  assert.equal(emit.mock.callCount(), 0);
+
+  // Con JWT verificado no-EMB, state.metadataCanal.cproducto='EMB' no activa el fallback de cliente.
+  assert.equal(
+    isEmbarcacionesFlow(
+      { metadataCanal: { cproducto: 'EMB' }, selectedPlan: { cplan: 'PAT1' } },
+      { nexusMetadata: { origen: 'backoffice', cproducto: '89' } },
+      null,
+      'PAT1',
+    ),
+    false,
+  );
+  // Sin JWT (modo standalone/local), mantiene el fallback a state.
+  assert.equal(
+    isEmbarcacionesFlow(
+      { metadataCanal: { cproducto: 'EMB' }, selectedPlan: { cplan: 'PAT1' } },
+      { nexusMetadata: {} },
+      null,
+      'PAT1',
+    ),
+    true,
+  );
 });
