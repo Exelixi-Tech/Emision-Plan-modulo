@@ -49,4 +49,9 @@ function resolvePersonasCramo(opts = {}) {
   return parseInt(process.env.LAMUNDIAL_RAMO_PERSON, 10) || 9;
 }
 
-module.exports = { isFunerarioCplan, isPersonasCplan, resolvePersonasCramo };
+/** Viajero Local (producto 26) se emite solo con planes del ramo 25, nunca del 5. */
+function isRamo5DeViajeroLocal(cproducto, cramo) {
+  return String(cproducto ?? '').trim() === '26' && Number(cramo) === 5;
+}
+
+module.exports = { isFunerarioCplan, isPersonasCplan, resolvePersonasCramo, isRamo5DeViajeroLocal };
