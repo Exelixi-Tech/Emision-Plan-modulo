@@ -718,6 +718,25 @@ test('POST /api/payment-links/notify activates receipt in Sis2000, sends Meta Wh
     assert.equal(waCalls.length, 1);
     assert.equal(emailCalls.length, 1);
 
+    // Póliza RCV aparte: se cobran los dos recibos; el fallo del segundo no tumba la activación.
+    const before = activateCalls;
+    r = await fetch(`${srv.baseUrl}/api/payment-links/notify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...validBody,
+        payload: { ...validBody.payload, cnrecibo: 'REC-DOS', cnpolizaRcv: '26-1-2', cnreciboRcv: 'REC-RCV' },
+      }),
+    });
+    assert.equal(r.status, 200);
+    body = await r.json();
+    assert.equal(activateCalls, before + 2);
+    assert.equal(body.polizaRcv.cnrecibo, 'REC-RCV');
+    assert.deepEqual(body.polizaRcv.cobro, { estado: 'cobrado' });
+    activateCalls = before;
+    waCalls.length = 1;
+    emailCalls.length = 1;
+
     // 5. WhatsApp & SendGrid errors do not fail 200 activation
     failWhatsapp = true;
     failEmail = true;

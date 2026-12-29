@@ -9,6 +9,7 @@ const {
   buildAuthHeaders,
   trackResponse,
 } = require('./nestTokenService');
+const { normalizePolizaRcv } = require('./polizaRcv');
 
 function getTimeout() {
   return parseInt(process.env.LAMUNDIAL_TIMEOUT_MS, 10) || 60_000;
@@ -292,6 +293,7 @@ async function createEmissionAutoViaNestApi(payload) {
       // Texto: NUMERIC(19), con Number() se redondea (ver cpolizaTexto en tarjetaActivateAfterEmit).
       cpoliza: result.cpoliza != null ? String(result.cpoliza).trim() : undefined,
       casegurado: result.casegurado != null ? Number(result.casegurado) : undefined,
+      polizaRcv: normalizePolizaRcv(result.poliza_rcv),
       _raw: body,
     };
   }

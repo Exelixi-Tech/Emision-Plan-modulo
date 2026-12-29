@@ -379,6 +379,16 @@ export interface AnexoPlanDoc {
   url: string;
 }
 
+/** Póliza de RCV emitida aparte de la principal, con el estado del cobro de su recibo. */
+export interface PolizaRcv {
+  cnpoliza: string;
+  cnrecibo?: string;
+  urlpoliza?: string;
+  ncuota?: number | null;
+  cobro?: { estado: 'cobrado' | 'pendiente'; motivo?: string };
+  url_ingreso_caja?: string;
+}
+
 export interface IssuedPolicy {
   /** Numero de poliza La Mundial (ej. "18-1-0000048127"). Tambien expuesto como `number`. */
   number: string;
@@ -389,6 +399,8 @@ export interface IssuedPolicy {
   urlpoliza?: string;
   /** URL al PDF del Anexo Conductor Habitual (opcional) */
   url_conductor_habitual?: string;
+  /** Solo cuando el RCV sale en póliza aparte. */
+  polizaRcv?: PolizaRcv;
   url_club_arys?: string;
   url_ingreso_caja?: string;
   /** Anexos del plan (solo si el plan los tiene configurados). */

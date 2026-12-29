@@ -2,6 +2,8 @@ import type { AnexoPlanDoc } from '../types';
 
 export type EmissionPdfDocs = {
   urlpoliza?: string;
+  /** Póliza RCV emitida aparte. */
+  urlpoliza_rcv?: string;
   url_club_arys?: string;
   url_conductor_habitual?: string;
   url_ingreso_caja?: string;
@@ -12,6 +14,7 @@ export type EmissionPdfDocs = {
 function collectEmissionUrls(docs: EmissionPdfDocs): string[] {
   return [
     docs.urlpoliza,
+    docs.urlpoliza_rcv,
     docs.url_club_arys,
     docs.url_conductor_habitual,
     docs.url_ingreso_caja,
