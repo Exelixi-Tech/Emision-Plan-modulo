@@ -3,6 +3,7 @@ import { verifyNexusAccess, resolveNexusApiUrl, type NexusVerifyResult } from '.
 import { persistProductFromHints } from '../lib/product';
 import { persistCotizadorFromHints } from '../lib/cotizador-flow';
 import { getNexusToken } from '../lib/nexus-token-client';
+import { EmpresaProvider } from '../empresa/EmpresaProvider';
 import { shouldUseTarjetaPublicApi } from '../lib/rcv-tarjeta-flow';
 
 const MODULE_TOKEN_KEY = 'nexus_access_token_emision';
@@ -14,6 +15,7 @@ function hasNexusAccessToken(): boolean {
 // ─── Context ──────────────────────────────────────────────────────────────────
 interface NexusContextValue {
   empresa: NexusVerifyResult['empresa'];
+  marca?: NexusVerifyResult['marca'];
   submodulo: NexusVerifyResult['submodulo'];
 }
 
@@ -110,6 +112,7 @@ type GuardStatus = 'loading' | 'active' | 'blocked';
 interface GuardState {
   status: GuardStatus;
   empresa?: NexusVerifyResult['empresa'];
+  marca?: NexusVerifyResult['marca'];
   submodulo?: NexusVerifyResult['submodulo'];
   reason?: string;
 }
@@ -138,7 +141,8 @@ export function NexusGuard({ children, recheckInterval = 30 }: NexusGuardProps) 
           },
         }}
       >
-        {children}
+        {/* Empresa id 0 (sin verify): se trata como la empresa principal. */}
+        <EmpresaProvider empresa={{ id: 0, nombre: 'La Mundial de Seguros' }}>{children}</EmpresaProvider>
       </NexusContext.Provider>
     );
   }
@@ -177,7 +181,7 @@ export function NexusGuard({ children, recheckInterval = 30 }: NexusGuardProps) 
       }
       everActive.current = true;
       transientRetries.current = 0;
-      setState({ status: 'active', empresa: result.empresa, submodulo: result.submodulo });
+      setState({ status: 'active', empresa: result.empresa, marca: result.marca, submodulo: result.submodulo });
     } else {
       if (result.transient) {
         if (everActive.current) {
@@ -227,8 +231,10 @@ export function NexusGuard({ children, recheckInterval = 30 }: NexusGuardProps) 
   );
 
   return (
-    <NexusContext.Provider value={{ empresa: state.empresa, submodulo: state.submodulo }}>
-      {children}
+    <NexusContext.Provider value={{ empresa: state.empresa, marca: state.marca, submodulo: state.submodulo }}>
+      <EmpresaProvider empresa={state.empresa} marca={state.marca} nexusApiUrl={nexusApiUrl}>
+        {children}
+      </EmpresaProvider>
     </NexusContext.Provider>
   );
 }

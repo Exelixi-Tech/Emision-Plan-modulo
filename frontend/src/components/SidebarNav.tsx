@@ -10,9 +10,12 @@ import {
   resolveRcvQuoteBasis,
 } from '../lib/frecuencia';
 import { publicAsset } from '../lib/app-base';
+import { LogoEmpresa, useEmpresa } from '../empresa/EmpresaProvider';
+import { textoEmpresa } from '../empresa/empresa';
 import { tarjetaYaPagada } from '../lib/rcv-tarjeta-flow';
 
 export function SidebarNav() {
+  const empresa = useEmpresa();
   const { step, tomador, vehicle, rcv, funeral, selectedPlan, paymentMethod, quote, quoteState, metadataCanal } = useWizardStore();
   const sinPasoPago = tarjetaYaPagada(metadataCanal);
 
@@ -50,7 +53,7 @@ export function SidebarNav() {
     if (hasRealQuote && quote) {
       return `${formatQuoteUsdMoney(quote.mprimaext)} / año`;
     }
-    return selectedPlan?.price ?? null;
+    return selectedPlan?.price ? textoEmpresa(selectedPlan.price, empresa) : null;
   })();
 
   const bsDisplay = (() => {
@@ -80,11 +83,10 @@ export function SidebarNav() {
     <aside className="sidebar-gradient text-slate-200 hidden lg:flex flex-col lg:w-[300px] lg:min-h-screen lg:fixed lg:left-0 lg:top-0 lg:bottom-0 lg:overflow-y-auto p-6 lg:p-7 z-40 border-r border-white/[0.06]">
       {/* Brand */}
       <div className="flex items-center justify-center mb-8 px-2">
-        <img
-          src={publicAsset('logo-lamundial-sidebar.png')}
-          alt="La Mundial de Seguros"
+        <LogoEmpresa
+          principal={publicAsset('logo-lamundial-sidebar.png')}
           className="w-full max-w-[210px] object-contain"
-          draggable={false}
+          otraClassName="bg-white rounded-xl p-2.5 max-h-20"
         />
       </div>
 

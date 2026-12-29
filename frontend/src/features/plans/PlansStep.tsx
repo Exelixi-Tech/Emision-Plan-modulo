@@ -1,3 +1,4 @@
+import { NombreEmpresa, useEmpresa } from '../../empresa/EmpresaProvider';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useWizardStore } from '../../store/wizardStore';
 import {
@@ -105,6 +106,7 @@ function toVigenciaExt(v: VigenciaPlaca): NonNullable<RcvPlanData['vigenciaExt']
 }
 
 export function PlansStep({ autoContinue = false, onAutoReady, onAutoFallback }: PlansStepProps = {}) {
+  const empresa = useEmpresa();
   const {
     setCategory, selectedPlan, setSelectedPlan,
     vehicle, quote, quoteState, rcv, setRcv,
@@ -577,8 +579,14 @@ export function PlansStep({ autoContinue = false, onAutoReady, onAutoFallback }:
               <AlertTriangle size={18} className="shrink-0 mt-0.5 text-amber-600" />
               <div>
                 <p>
-                  Debe dirigirse a la sucursal de La Mundial de Seguros más cercana o comunicarse al
-                  {' '}<strong>0500-5526256</strong> (y seleccionar la opción 1), ya que debe ajustar la
+                  {empresa.esPrincipal ? (
+                    <>
+                      Debe dirigirse a la sucursal de La Mundial de Seguros más cercana o comunicarse al
+                      {' '}<strong>0500-5526256</strong> (y seleccionar la opción 1)
+                    </>
+                  ) : (
+                    <>Debe comunicarse con {empresa.nombre}</>
+                  )}, ya que debe ajustar la
                   prima o gestionar devolución de su pago debido a que la tarifa para taxi es diferente.
                 </p>
                 <p className="mt-2 text-xs text-amber-800">Si marcó esta opción por error, seleccione «No» para continuar.</p>
@@ -940,7 +948,7 @@ function PlanDetailCard({
               {hasRealQuote && !vehicleFallback && (
                 <span className="inline-flex items-center gap-1 text-[0.6rem] font-black text-emerald-700 bg-emerald-50 px-2 py-1 rounded-md border border-emerald-100 uppercase tracking-wider">
                   <Check size={11} strokeWidth={2.4} />
-                  Tarifa La Mundial
+                  Tarifa <NombreEmpresa />
                 </span>
               )}
               {hasRealQuote && vehicleFallback && (
@@ -1157,7 +1165,7 @@ function PrimaCard({
           <span className="text-[0.62rem] font-black text-white/70 uppercase tracking-widest">Prima oficial</span>
         </div>
         <p className="text-white/50 text-xs leading-relaxed">
-          Completa los datos del vehículo para obtener la tarifa real de La Mundial.
+          Completa los datos del vehículo para obtener la tarifa real de <NombreEmpresa />.
         </p>
       </div>
     );
@@ -1181,7 +1189,7 @@ function PrimaCard({
               <span className="w-7 h-7 rounded-lg bg-white/15 grid place-items-center ring-1 ring-white/25">
                 <ShieldCheck size={14} className="text-white" strokeWidth={2.5} />
               </span>
-              Prima La Mundial
+              Prima <NombreEmpresa />
             </span>
             <span className="text-[0.65rem] font-black text-emerald-200 bg-emerald-500/25 px-2.5 py-1 rounded-md ring-1 ring-emerald-300/40 tracking-wider">
               OFICIAL

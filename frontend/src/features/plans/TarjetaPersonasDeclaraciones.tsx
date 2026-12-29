@@ -1,3 +1,4 @@
+import { useEmpresa } from '../../empresa/EmpresaProvider';
 import { useState } from 'react';
 import { AlertTriangle, ShieldCheck, X } from 'lucide-react';
 import { getTarjetaTerminosUrl } from '../../lib/tarjeta-terminos';
@@ -30,6 +31,7 @@ type Props = {
 };
 
 export function TarjetaPersonasDeclaraciones({ open, saving = false, onClose, onConfirm }: Props) {
+  const empresa = useEmpresa();
   const [pep, setPep] = useState<'si' | 'no' | ''>('');
   const [aceptaMecanismos, setAceptaMecanismos] = useState(false);
   const [buenaSalud, setBuenaSalud] = useState(false);
@@ -111,7 +113,7 @@ export function TarjetaPersonasDeclaraciones({ open, saving = false, onClose, on
                 className="mt-0.5 h-4 w-4 accent-indigo-600"
               />
               <span className="text-sm text-slate-700 leading-relaxed">
-                Declaro que acepto todos los mecanismos electrónicos dispuestos por La Mundial de Seguros C.A.,
+                Declaro que acepto todos los mecanismos electrónicos dispuestos por {empresa.esPrincipal ? 'La Mundial de Seguros C.A.' : empresa.nombre},
                 para la contratación de la presente póliza.
                 {terminosUrl && (
                   <>

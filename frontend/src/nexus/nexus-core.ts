@@ -111,6 +111,8 @@ export interface NexusVerifyResult {
   active: boolean;
   product?: 'rcv' | 'funerario';
   empresa?: { id: number; nombre: string; rif: string };
+  /** Marca de la empresa (logo relativo a nexus-api, color): para mostrar su identidad en vez de la de La Mundial. */
+  marca?: { logoUrl?: string | null; colorPrincipal?: string | null; version?: number } | null;
   submodulo?: {
     id: number;
     nombre: string;
@@ -171,6 +173,7 @@ export async function verifyNexusAccess(nexusApiUrl: string): Promise<NexusVerif
         active: true,
         product: data.product,
         empresa: data.empresa,
+        marca: data.marca ?? null,
         submodulo: data.submodulo,
       };
     }
