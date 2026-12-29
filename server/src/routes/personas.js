@@ -23,7 +23,7 @@ const {
 const { registerIssuedPolicy } = require('../services/nexusEmisionFeed');
 const { archiveExpedienteAfterEmit } = require('../services/expedienteArchive');
 const { resolveEntityContext } = require('../services/canalClient');
-const { isPersonasCplan, resolvePersonasCramo } = require('../lib/funerarioPlan');
+const { isPersonasCplan, resolvePersonasCramo, isRamo5DeViajeroLocal } = require('../lib/funerarioPlan');
 const { fetchPlanesV2 } = require('../services/planesClient');
 const { resolveQuestionsForPlan, cproductoEfectivo } = require('../config/funeralHealthQuestions');
 
@@ -43,6 +43,12 @@ const { reportRuntimeError } = require('../services/monitorReporter');
 const { productLabelFromMeta } = require('../config/healthQuestionsByRamo');
 const { adjustPremiumByAnswers } = require('../lib/healthPremiumAdjust');
 const { validateCombinadoFromWizardState } = require('../services/validateCombinadoSubmission');
+
+const PLAN_NO_DISPONIBLE = {
+  success: false,
+  code: 'PLAN_NOT_AVAILABLE',
+  message: 'Este plan ya no está disponible. Vuelve a elegir tu plan para continuar.',
+};
 
 /** Edad fuera del rango de la tarifa del plan: mismo mensaje para cotizar y emitir. */
 const AGE_OUT_OF_RANGE_MESSAGE =
@@ -336,6 +342,9 @@ router.post('/cotizacion', async (req, res) => {
       message: `El plan ${cplan} no es válido para el producto personas.`,
     });
   }
+  if (isRamo5DeViajeroLocal(req.nexusMetadata?.cproducto, cramo)) {
+    return res.status(409).json(PLAN_NO_DISPONIBLE);
+  }
   if (asegurados.length === 0) {
     return res.status(400).json({ success: false, code: 'MISSING_INSURED', message: 'Debe enviar al menos un asegurado' });
   }
@@ -427,6 +436,17 @@ router.post('/validacion', async (req, res) => {
   let mergedState = withNexusMetadata(state, req.nexusMetadata);
   const cplan = bodyPlan || mergedState?.selectedPlan?.cplan;
 
+  const cproducto = mergedState?.metadataCanal?.cproducto ?? req.nexusMetadata?.cproducto;
+  const cramoPlan = resolvePersonasCramo({
+    selectedPlan: mergedState?.selectedPlan,
+    metadataCanal: mergedState?.metadataCanal ?? req.nexusMetadata,
+    cproducto,
+  });
+  // Antes del pago: Pagos y mesa técnica parten de esta validación.
+  if (isRamo5DeViajeroLocal(cproducto, cramoPlan)) {
+    return res.status(409).json({ ...PLAN_NO_DISPONIBLE, stage: 'validate' });
+  }
+
   try {
     // Revalidación de seguridad (producto 51 / Combinado Familiar): cubre también el flujo
     // sin cuestionario (`advanceSinCuestionario`) antes de pasar a Pagos.
@@ -500,6 +520,23 @@ router.post('/emision', async (req, res) => {
       success: false,
       code: 'PLAN_NOT_PERSONAS',
       message: `El plan ${cplan} no es válido para el producto personas.`,
+    });
+  }
+  if (isRamo5DeViajeroLocal(state.metadataCanal?.cproducto, cramo)) {
+    // Si ya pagó (pantalla abierta antes del cambio), queda el rastro para devolver o emitir a mano.
+    const rec = state.paymentVerified
+      ? registrarPendiente({
+          flujo: 'personas',
+          step: 'plan_no_disponible',
+          error: 'Viajero Local con plan del ramo 5',
+          state,
+          extra: { code: PLAN_NO_DISPONIBLE.code, httpStatus: 409, cplan },
+        })
+      : null;
+    return res.status(409).json({
+      ...PLAN_NO_DISPONIBLE,
+      ...(rec ? { postEmision: { pendiente: true, step: rec.step, paymentReference: rec.paymentReference } } : {}),
+      stage: 'emit',
     });
   }
   // Persona jurídica solo como tomador; pasaporte alfanumérico no cabe en cci_rif (NUMERIC).
