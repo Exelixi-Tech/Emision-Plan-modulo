@@ -55,7 +55,7 @@ async function frecuenciasDelPlan(cotizacion) {
 
 /**
  * R-100229: RCV básico que va completo en la 1ª cuota; 0 si el plan/productor de la cotización está en el
- * parámetro RCV_FRACCIONADO (el RCV se reparte parejo entre las cuotas, igual que el recibo del SP).
+ * RCV fraccionado de Sis2000 (el RCV se reparte parejo entre las cuotas, igual que el recibo del SP).
  */
 async function resumenOpcionEfectivo(cotizacion, opcion, nexusMetadata) {
   const r = lib.resumenOpcion(opcion);
@@ -63,6 +63,8 @@ async function resumenOpcionEfectivo(cotizacion, opcion, nexusMetadata) {
     cramo: ramoDe(cotizacion),
     cplan: cotizacion?.plan?.codigo,
     cproductor: cotizacion?.productor?.codigo ?? nexusMetadata?.cproductor,
+    ctipo: cotizacion?.vehiculo?.tipo?.codigo,
+    meta: nexusMetadata,
   });
   return { ...r, rcvBasicoUsd };
 }
