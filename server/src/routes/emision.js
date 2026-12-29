@@ -20,6 +20,7 @@ const { registerIssuedPolicy } = require('../services/nexusEmisionFeed');
 const { isRcvTarjetaFlow } = require('../services/tarjetaActivateAfterEmit');
 const { rechazoSinFotoFactura, alertarSiFaltaFactura } = require('../services/tarjetaFacturaGuard');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
+const { normalizePolizaRcv, collectPolizaRcvReceipt } = require('../services/polizaRcv');
 
 const router = express.Router();
 
@@ -315,6 +316,7 @@ router.post('/policies/emit', async (req, res) => {
         url_club_arys: result.url_club_arys,
         url_ingreso_caja: result.url_ingreso_caja,
         ncuota: result.ncuota,
+        polizaRcv: result.polizaRcv,
         internalPolicyId: result.internalPolicyId,
         emittedAt: result.emittedAt,
         quote: result.quote,
@@ -332,7 +334,7 @@ router.post('/policies/emit', async (req, res) => {
  */
 router.post('/policies/activate-receipt', async (req, res) => {
   try {
-    const { cnpoliza, cnrecibo, paymentCapture, mpagoFallback } = req.body || {};
+    const { cnpoliza, cnrecibo, paymentCapture, mpagoFallback, polizaRcv: rcvPendiente } = req.body || {};
     const cleanRecibo = String(cnrecibo || '').trim();
     if (!cleanRecibo) {
       return res.status(400).json({
@@ -384,12 +386,39 @@ router.post('/policies/activate-receipt', async (req, res) => {
       });
     }
 
+    // Póliza RCV emitida aparte: su recibo se cobra después del principal y un fallo no revierte nada.
+    let polizaRcv = normalizePolizaRcv(rcvPendiente);
+    if (polizaRcv) {
+      const state = { paymentVerified: true, paymentCapture };
+      polizaRcv = await collectPolizaRcvReceipt(state, polizaRcv, {
+        mpagoFallback: Number(mpagoFallback || 0),
+        collect: resolveIngresoCajaAfterPayment,
+      });
+      if (polizaRcv.cobro.estado === 'pendiente') {
+        console.warn(`[activate-receipt] cobro pendiente póliza RCV ${polizaRcv.cnpoliza} cnrecibo=${polizaRcv.cnrecibo}: ${polizaRcv.cobro.motivo}`);
+        try {
+          const { registrarPendiente: regPend } = require('../services/postEmisionPendiente');
+          regPend({
+            flujo: 'payment_link',
+            step: 'cobro_error',
+            error: polizaRcv.cobro.motivo,
+            state,
+            cnpoliza: polizaRcv.cnpoliza,
+            cnrecibo: polizaRcv.cnrecibo,
+          });
+        } catch {
+          /* postEmisionPendiente es opcional según rama */
+        }
+      }
+    }
+
     return res.status(200).json({
       success: true,
       cnpoliza: cnpoliza || null,
       cnrecibo: cleanRecibo,
       url_ingreso_caja: url_ingreso_caja || null,
       collection: metadata.collection || null,
+      ...(polizaRcv ? { polizaRcv } : {}),
     });
   } catch (err) {
     return res.status(err.httpStatus || 500).json({

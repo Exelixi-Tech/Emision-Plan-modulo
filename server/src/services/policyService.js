@@ -31,6 +31,7 @@ const {
   getBaseUrl: getNestApiUrl,
 } = require('./nestApiClient');
 const { resolveIngresoCajaAfterPayment } = require('./collectionAfterPayment');
+const { collectPolizaRcvReceipt, polizaRcvMailFields } = require('./polizaRcv');
 const { avisarCobroPorWhatsapp } = require('./whatsappAvisoCobro');
 const { activateTarjetaAfterEmit, isRcvTarjetaFlow } = require('./tarjetaActivateAfterEmit');
 const {
@@ -126,6 +127,7 @@ async function createEmissionAutoViaNestApi(payload, cotizacion) {
     message: emission.message,
     fanopol: emission.fanopol,
     fmespol: emission.fmespol,
+    polizaRcv: emission.polizaRcv,
     _raw: emission._raw,
   };
 }
@@ -550,6 +552,19 @@ async function quoteAndEmit(state, overrides = {}) {
     }
   }
 
+  // 5.15) La póliza RCV emitida aparte tiene su propio recibo: se cobra después del principal y un fallo no frena nada.
+  let polizaRcv = emission.polizaRcv || undefined;
+  if (polizaRcv) {
+    polizaRcv = await collectPolizaRcvReceipt(state, polizaRcv, {
+      mpagoFallback: quoteResult.mprima,
+      collect: resolveIngresoCajaAfterPayment,
+    });
+    const { estado, motivo } = polizaRcv.cobro;
+    if (estado === 'pendiente') {
+      console.warn(`[Policy] Cobro pendiente póliza RCV ${polizaRcv.cnpoliza} cnrecibo=${polizaRcv.cnrecibo}: ${motivo}`);
+    }
+  }
+
   // 5.2) Activar tarjeta RCV en La Mundial (solo flujo tarjeta, post-emisión).
   // deferTarjetaActivate: la ruta activa después de archivar el expediente,
   // para mandar en xfoto_factura el link final de la factura (no el de pendiente/).
@@ -648,6 +663,7 @@ async function quoteAndEmit(state, overrides = {}) {
       url_conductor_habitual,
       url_club_arys,
       url_ingreso_caja,
+      ...polizaRcvMailFields(polizaRcv),
     }).then((mailRes) => {
       if (mailRes?.sent) {
         console.log(`[Policy] Correo enviado a ${emailTo} póliza ${emission.cnpoliza}`);
@@ -686,6 +702,7 @@ async function quoteAndEmit(state, overrides = {}) {
     url_club_arys,
     url_ingreso_caja,
     ncuota: emission.ncuota,
+    ...(polizaRcv ? { polizaRcv } : {}),
     quote: {
       mprima: quoteResult.mprima,
       mprimaext: quoteResult.mprimaext,
