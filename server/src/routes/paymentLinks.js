@@ -14,6 +14,7 @@ const exelixiRoutes = require('./exelixiEmission');
 const { fetchCanalVisibility, resolveEntityContext } = require('../services/canalClient');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
 const { normalizePolizaRcv, collectPolizaRcvReceipt } = require('../services/polizaRcv');
+const { resolvePrimaCuotaInicial, resolveProductorSesion } = require('../services/rcvFraccionadoService');
 const {
   getNexusApiKey,
   allowsEmitPendingServer,
@@ -168,6 +169,20 @@ function normalizeFlow(rawFlow, state) {
   if (prod === 'proveedor' || prod === 'combinado_familiar') return 'proveedor';
   if (prod === 'patrimoniales' || prod === 'patrimonial') return 'patrimonial';
   return 'rcv';
+}
+
+/**
+ * R-100229: primaCuotaInicial del estado guardado, en 0 si Sis2000 marca el plan con RCV
+ * fraccionado para el productor (así el enlace de pago cobra la misma 1ª cuota que muestra la pantalla y el recibo).
+ */
+async function resolveRcvCuotaInicial(valor, flow, state) {
+  if (String(flow || 'rcv').trim().toLowerCase() !== 'rcv') return valor;
+  return resolvePrimaCuotaInicial(valor, {
+    cplan: state?.selectedPlan?.cplan,
+    cproductor: resolveProductorSesion(state),
+    ctipo: state?.vehicle?.ctipo,
+    meta: state?.metadataCanal,
+  });
 }
 
 async function defaultEmitPolicy({ req, flow, state, plan, frecuencia, ndias }) {
@@ -485,7 +500,11 @@ function createPaymentLinksRouter(deps = {}) {
       const mergedQuote = {
         ...(state.quote || {}),
         ...(policy.quote || {}),
-        primaCuotaInicial: policy.quote?.primaCuotaInicial ?? state.quote?.primaCuotaInicial ?? 0,
+        primaCuotaInicial: await resolveRcvCuotaInicial(
+          policy.quote?.primaCuotaInicial ?? state.quote?.primaCuotaInicial ?? 0,
+          flow,
+          state,
+        ),
       };
       const checkoutInfo = computeFirstInstallmentCheckout({
         flow,
@@ -616,7 +635,11 @@ function createPaymentLinksRouter(deps = {}) {
       const mergedQuote = {
         ...(state.quote || {}),
         ...(policy.quote || {}),
-        primaCuotaInicial: policy.quote?.primaCuotaInicial ?? state.quote?.primaCuotaInicial ?? 0,
+        primaCuotaInicial: await resolveRcvCuotaInicial(
+          policy.quote?.primaCuotaInicial ?? state.quote?.primaCuotaInicial ?? 0,
+          flow,
+          state,
+        ),
       };
       const checkoutInfo = computeFirstInstallmentCheckout({
         flow,
