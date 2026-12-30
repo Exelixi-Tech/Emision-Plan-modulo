@@ -7,6 +7,7 @@
 const nest = require('./nestApiClient');
 const client = require('./rcvCotizacionClient');
 const { resolveIngresoCajaAfterPayment } = require('./collectionAfterPayment');
+const { collectPolizaRcvReceipt, polizaRcvMailFields } = require('./polizaRcv');
 const { validateEmissionPayload } = require('./policyValidator');
 const { buildCotizacionEmission, buildCotizacionState } = require('./rcvCotizacionMapper');
 const { _internal: { todayYmd } } = require('./policyMapper');
@@ -357,6 +358,17 @@ async function emitirDesdeCotizacion({ tokenCproces, state, tokenMetadata }) {
     }
   }
 
+  let polizaRcv = emission.polizaRcv || undefined;
+  if (polizaRcv) {
+    polizaRcv = await collectPolizaRcvReceipt(state, polizaRcv, {
+      mpagoFallback: montos.primerVes,
+      collect: resolveIngresoCajaAfterPayment,
+    });
+    if (polizaRcv.cobro.estado === 'pendiente') {
+      console.error(`[rcv-cotizacion] cobro pendiente póliza RCV ${polizaRcv.cnpoliza} cnrecibo=${polizaRcv.cnrecibo}: ${polizaRcv.cobro.motivo}`);
+    }
+  }
+
   let url_conductor_habitual;
   if (body.conductor?.xrif_conductor) {
     try {
@@ -393,6 +405,7 @@ async function emitirDesdeCotizacion({ tokenCproces, state, tokenMetadata }) {
       url_conductor_habitual,
       url_club_arys: emission.url_club_arys || undefined,
       url_ingreso_caja,
+      ...polizaRcvMailFields(polizaRcv),
     }).catch((err) => console.warn(`[rcv-cotizacion] correo póliza ${emission.cnpoliza}:`, err.message || err));
   }
 
@@ -405,6 +418,7 @@ async function emitirDesdeCotizacion({ tokenCproces, state, tokenMetadata }) {
     url_club_arys: emission.url_club_arys || undefined,
     url_ingreso_caja,
     ncuota: emission.ncuota,
+    ...(polizaRcv ? { polizaRcv } : {}),
     quote: { mprima: montos.annualVes, mprimaext: annualUsd, ptasa },
     emittedAt: new Date().toISOString(),
     metadata: { ...metadata, cotizacion: { cproces: body.cproces, opcion: body.ccerti_cotizacion }, montos },

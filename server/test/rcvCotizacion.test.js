@@ -615,6 +615,37 @@ test('pago: paymentVerified sin método verificable (o sin captura) no emite con
   }
 });
 
+test('emisión con póliza RCV aparte: cobra el segundo recibo y devuelve polizaRcv', async () => {
+  const calls = newCalls();
+  const { call, close } = setupApp({
+    metadata: { cotizacionID: '4512345', origen: 'backoffice' },
+    cotizacion: cotizacionMock(),
+    calls,
+    emitImpl: () => ({
+      cnpoliza: '18-1-0000099', cnrecibo: '18-100200', urlpoliza: 'https://x/p.pdf', ncuota: 1,
+      polizaRcv: { cnpoliza: '26-1-0000100', cnrecibo: '26-100300', urlpoliza: 'https://x/rcv.pdf', ncuota: 1 },
+    }),
+  });
+  try {
+    const checkout = await call('POST', '/api/rcv-cotizacion/checkout', {
+      opcion: 1, frecuencia: 'A', vehicle: { placa: 'AB123CD', serial: '9BRBL3HE0L0123456' },
+      tomador: { cprofesion: 12, cocupacion: 34 },
+    });
+    const state = {
+      ...clientState(),
+      rcv: { frecuencia: 'A', cotizacionRcv: { ticket: checkout.body.ticket, cproces: '4512345', opcion: 1 } },
+      paymentVerified: false,
+    };
+    const emit = await call('POST', '/api/policies/emit', { state });
+    assert.equal(emit.status, 201);
+    assert.equal(emit.body.policy.polizaRcv.cnpoliza, '26-1-0000100');
+    assert.equal(emit.body.policy.polizaRcv.url_ingreso_caja, 'https://x/caja.pdf');
+    assert.deepEqual(emit.body.policy.polizaRcv.cobro, { estado: 'cobrado' });
+  } finally {
+    close();
+  }
+});
+
 test('R-100229: plan/productor en RCV_FRACCIONADO => rcvBasicoUsd 0 y cuotas parejas; sin coincidencia => sin cambio', async () => {
   const fracc = require('../src/services/rcvFraccionadoService');
   try {

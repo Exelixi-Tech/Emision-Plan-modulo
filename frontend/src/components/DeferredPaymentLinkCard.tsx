@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PolizaRcvCard } from './PolizaRcvCard';
 import {
   CheckCircle2, Copy, ExternalLink, Link2, RefreshCw, FileDown, AlertTriangle, Clock, Loader2, MessageSquare, Mail,
 } from 'lucide-react';
@@ -220,6 +221,8 @@ export function DeferredPaymentLinkCard({
           )}
         </div>
       </div>
+
+      {policy.polizaRcv && <PolizaRcvCard poliza={policy.polizaRcv} />}
 
       {/* Documentos emitidos */}
       {(policy.urlpoliza || policy.url_conductor_habitual || policy.url_club_arys) && (

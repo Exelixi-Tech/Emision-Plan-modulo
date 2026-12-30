@@ -9,6 +9,7 @@
  * La Mundial responde 200 con `status: false` cuando hay error de negocio.
  */
 const axios = require('axios');
+const { normalizePolizaRcv } = require('./polizaRcv');
 
 const DEFAULT_TIMEOUT = 30_000;
 const INMA_PREFIX = process.env.LAMUNDIAL_INMA_PREFIX || '/CorreccionCalculo/api/v1/inma';
@@ -357,6 +358,7 @@ async function createEmissionAuto(payload) {
       cnpoliza: r.cnpoliza,
       cnrecibo: r.cnrecibo,
       urlpoliza: r.urlpoliza,
+      polizaRcv: normalizePolizaRcv(r.poliza_rcv),
       ncuota: r.ncuota,
       message: r.message,
       _raw: response.data,

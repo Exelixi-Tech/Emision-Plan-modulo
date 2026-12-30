@@ -13,6 +13,7 @@ const patrimonialRoutes = require('./patrimonial');
 const exelixiRoutes = require('./exelixiEmission');
 const { fetchCanalVisibility, resolveEntityContext } = require('../services/canalClient');
 const { resolveIngresoCajaAfterPayment } = require('../services/collectionAfterPayment');
+const { normalizePolizaRcv, collectPolizaRcvReceipt } = require('../services/polizaRcv');
 const { resolvePrimaCuotaInicial, resolveProductorSesion } = require('../services/rcvFraccionadoService');
 const {
   getNexusApiKey,
@@ -817,6 +818,33 @@ function createPaymentLinksRouter(deps = {}) {
         || metadata.collection?.ingresoCaja
         || metadata.collection?.url_ingreso_caja
         || null;
+      // Póliza RCV emitida aparte: su recibo se cobra después del principal y un fallo no revierte nada.
+      let polizaRcv = normalizePolizaRcv({
+        cnpoliza: p.cnpolizaRcv,
+        cnrecibo: p.cnreciboRcv,
+        urlpoliza: p.urlpolizaRcv,
+      });
+      if (polizaRcv) {
+        const state = { paymentVerified: true, paymentCapture: pay };
+        polizaRcv = await collectPolizaRcvReceipt(state, polizaRcv, { mpagoFallback, collect: activateReceiptFn });
+        if (polizaRcv.cobro.estado === 'pendiente') {
+          console.warn(`[payment-links/notify] cobro pendiente póliza RCV ${polizaRcv.cnpoliza} cnrecibo=${polizaRcv.cnrecibo}: ${polizaRcv.cobro.motivo}`);
+          try {
+            const { registrarPendiente: regPend } = require('../services/postEmisionPendiente');
+            regPend({
+              flujo: 'payment_link_notify',
+              step: 'cobro_error',
+              error: polizaRcv.cobro.motivo,
+              state,
+              cnpoliza: polizaRcv.cnpoliza,
+              cnrecibo: polizaRcv.cnrecibo,
+            });
+          } catch {
+            /* postEmisionPendiente es opcional según rama */
+          }
+        }
+      }
+
       const urlpoliza = String(p.urlpoliza || body.urlpoliza || '').trim();
       const toPhone = String(p.whatsappPhone || body.whatsappPhone || pay.sourcePhone || '').trim();
       const toEmail = String(p.customerEmail || body.customerEmail || chk?.payer?.email || '').trim();
@@ -883,6 +911,7 @@ function createPaymentLinksRouter(deps = {}) {
         urlpoliza: urlpoliza || null,
         url_ingreso_caja,
         collection: metadata.collection || null,
+        ...(polizaRcv ? { polizaRcv } : {}),
         whatsapp,
         email,
       };

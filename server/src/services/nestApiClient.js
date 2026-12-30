@@ -10,6 +10,7 @@ const {
   trackResponse,
 } = require('./nestTokenService');
 const { getNestMonitorAppIdHeader } = require('./monitorReporter');
+const { normalizePolizaRcv } = require('./polizaRcv');
 
 function getTimeout() {
   return parseInt(process.env.LAMUNDIAL_TIMEOUT_MS, 10) || 60_000;
@@ -330,6 +331,7 @@ async function createEmissionAutoViaNestApi(payload) {
       fmespol: result.fmespol,
       cpoliza: result.cpoliza != null ? Number(result.cpoliza) : undefined,
       casegurado: result.casegurado != null ? Number(result.casegurado) : undefined,
+      polizaRcv: normalizePolizaRcv(result.poliza_rcv),
       _raw: body,
     };
   }

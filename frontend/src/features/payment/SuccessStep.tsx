@@ -1,5 +1,6 @@
 import { useWizardStore } from '../../store/wizardStore';
 import { Button } from '../../components/ui/Button';
+import { PolizaRcvCard } from '../../components/PolizaRcvCard';
 import { toast } from '../../store/toastStore';
 import {
   CheckCircle2, Download, RefreshCw, ShieldCheck,
@@ -57,11 +58,12 @@ export function SuccessStep() {
   const policyNum = policy?.cnpoliza || policy?.number || 'LM-2026-000000';
   const reciboNum = policy?.cnrecibo || '';
   const pdfUrl = policy?.urlpoliza || '';
+  const polizaRcv = policy?.polizaRcv;
   const conductorUrl = policy?.url_conductor_habitual || '';
   const arysUrl = policy?.url_club_arys || '';
   const ingresoCajaUrl = policy?.url_ingreso_caja || '';
   const anexos = (policy?.url_anexos ?? []).filter((a) => a?.url);
-  const hasDocuments = Boolean(pdfUrl || conductorUrl || arysUrl || ingresoCajaUrl || anexos.length);
+  const hasDocuments = Boolean(pdfUrl || polizaRcv?.urlpoliza || conductorUrl || arysUrl || ingresoCajaUrl || anexos.length);
   const emittedDate = policy?.emittedAt
     ? new Date(policy.emittedAt).toLocaleDateString('es-VE', { day: '2-digit', month: 'short', year: 'numeric' })
     : new Date().toLocaleDateString('es-VE', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -96,6 +98,7 @@ export function SuccessStep() {
 
     const opened = openEmissionPdfs({
       urlpoliza: pdfUrl,
+      urlpoliza_rcv: polizaRcv?.urlpoliza,
       url_club_arys: arysUrl,
       url_conductor_habitual: conductorUrl,
       url_ingreso_caja: ingresoCajaUrl,
@@ -251,6 +254,12 @@ export function SuccessStep() {
             ))}
 
           </div>
+
+          {polizaRcv ? (
+            <div className="mt-5">
+              <PolizaRcvCard poliza={polizaRcv} />
+            </div>
+          ) : null}
 
           <div className="mt-6 pt-4 border-t border-slate-100 flex items-center gap-2 text-[0.66rem] text-slate-500">
             <CheckCircle2 size={12} className="text-emerald-600" />

@@ -351,6 +351,7 @@ router.post('/policies/emit', async (req, res) => {
         url_club_arys: result.url_club_arys,
         url_ingreso_caja: result.url_ingreso_caja,
         ncuota: result.ncuota,
+        polizaRcv: result.polizaRcv,
         internalPolicyId: result.internalPolicyId,
         emittedAt: result.emittedAt,
         quote: result.quote,
